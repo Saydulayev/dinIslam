@@ -782,15 +782,25 @@ final class DailyReminderTests: XCTestCase {
 
     // MARK: - Текст напоминания
 
-    private func message(index: Int, count: Int = 7, day: Int = 1, review: Int = 0, streak: Int = 0) -> ReminderMessage {
-        NotificationManager.reminderMessage(
-            index: index,
-            count: count,
-            date: date(day: day, hour: 20),
-            dueReviewCount: review,
+    /// Тексты на `count` дней подряд, начиная с 1 марта; ошибки к повторению — с дня `reviewFromDay`
+    private func messages(count: Int = 7, review: Int = 0, reviewFromDay: Int = 1, streak: Int = 0) -> [ReminderMessage] {
+        NotificationManager.reminderMessages(
+            dates: (1...count).map { date(day: $0, hour: 20) },
             dayStreak: streak,
+            dueReviewCount: { [calendar] date in
+                calendar!.component(.day, from: date) >= reviewFromDay ? review : 0
+            },
             calendar: calendar
         )
+    }
+
+    private func message(index: Int, count: Int = 7, review: Int = 0, streak: Int = 0) -> ReminderMessage {
+        messages(count: count, review: review, streak: streak)[index]
+    }
+
+    private func isReview(_ message: ReminderMessage) -> Bool {
+        if case .review = message { return true }
+        return false
     }
 
     /// Последнее запланированное — мягкое, без упоминания ошибок и серии
@@ -799,8 +809,25 @@ final class DailyReminderTests: XCTestCase {
         XCTAssertNotEqual(message(index: 0, count: 1), .farewell, "Единственное напоминание — не прощальное")
     }
 
-    func testReviewComesBeforeStreak() {
-        XCTAssertEqual(message(index: 0, review: 3, streak: 10), .review(count: 3))
+    /// Серия в ближайшем напоминании важнее ошибок: её легко потерять, а повторение подождёт день
+    func testStreakComesBeforeReview() {
+        XCTAssertEqual(message(index: 0, review: 3, streak: 10), .streak(days: 10))
+        XCTAssertEqual(message(index: 0, review: 3), .review(count: 3))
+    }
+
+    /// Ошибки — не два дня подряд, между ними обычные тексты: неделя не состоит из одного напоминания
+    func testReviewReminders_alternateWithGeneral() {
+        let withoutStreak = messages(review: 3)
+        XCTAssertEqual(withoutStreak.map(isReview), [true, false, true, false, true, false, false])
+        XCTAssertEqual(withoutStreak.last, .farewell)
+
+        // После напоминания про серию ошибки — со следующего дня
+        let withStreak = messages(review: 3, streak: 10)
+        XCTAssertEqual(withStreak.first, .streak(days: 10))
+        XCTAssertEqual(withStreak.map(isReview), [false, true, false, true, false, true, false])
+
+        // Срок ошибок наступает не сразу — чередование начинается с этого дня
+        XCTAssertEqual(messages(review: 3, reviewFromDay: 2).map(isReview), [false, true, false, true, false, true, false])
     }
 
     /// Серия — только в ближайшем напоминании и от трёх дней
@@ -812,7 +839,7 @@ final class DailyReminderTests: XCTestCase {
 
     /// Обычные тексты меняются день ото дня
     func testGeneralMessages_rotateByDay() {
-        let variants = (1...NotificationManager.generalMessageCount).map { message(index: 1, day: $0) }
+        let variants = messages(count: NotificationManager.generalMessageCount + 1).dropLast()
 
         XCTAssertEqual(Set(variants.map { "\($0)" }).count, NotificationManager.generalMessageCount)
     }

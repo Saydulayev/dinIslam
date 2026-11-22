@@ -125,15 +125,14 @@ class NotificationManager {
             calendar: calendar
         )
         
-        for (index, (identifier, date)) in zip(Self.reminderIds, dates).enumerated() {
-            let message = Self.reminderMessage(
-                index: index,
-                count: dates.count,
-                date: date,
-                dueReviewCount: reminderContext.dueReviewCount(at: date),
-                dayStreak: reminderContext.dayStreak(at: date),
-                calendar: calendar
-            )
+        let messages = Self.reminderMessages(
+            dates: dates,
+            dayStreak: dates.first.map { reminderContext.dayStreak(at: $0) } ?? 0,
+            dueReviewCount: { reminderContext.dueReviewCount(at: $0) },
+            calendar: calendar
+        )
+        
+        for (identifier, (date, message)) in zip(Self.reminderIds, zip(dates, messages)) {
             let content = UNMutableNotificationContent()
             content.title = localizationProvider.localizedString(for: "notification.title")
             content.body = reminderBody(message)
@@ -184,27 +183,32 @@ class NotificationManager {
         return result
     }
     
-    /// Текст напоминания по порядку: последнее перед паузой, ошибки к повторению,
-    /// серия (в ближайшем), иначе обычный текст дня
-    static func reminderMessage(
-        index: Int,
-        count: Int,
-        date: Date,
-        dueReviewCount: Int,
+    /// Тексты напоминаний на все запланированные дни: последнее — прощальное; ближайшее — про серию
+    /// от трёх дней (её легко потерять, повторение подождёт день); ошибки к повторению — не два дня подряд,
+    /// между ними обычный текст дня. Иначе при неповторённых ошибках всю неделю приходил бы один текст.
+    /// `dayStreak` — серия к ближайшему напоминанию
+    static func reminderMessages(
+        dates: [Date],
         dayStreak: Int,
+        dueReviewCount: (Date) -> Int,
         calendar: Calendar = .current
-    ) -> ReminderMessage {
-        if count > 1 && index == count - 1 {
-            return .farewell
+    ) -> [ReminderMessage] {
+        var previousWasReview = false
+        return dates.enumerated().map { index, date in
+            let message: ReminderMessage
+            if dates.count > 1 && index == dates.count - 1 {
+                message = .farewell
+            } else if index == 0 && dayStreak >= streakMessageMinimum {
+                message = .streak(days: dayStreak)
+            } else if !previousWasReview, case let count = dueReviewCount(date), count > 0 {
+                message = .review(count: count)
+            } else {
+                let dayOfYear = calendar.ordinality(of: .day, in: .year, for: date) ?? 0
+                message = .general(variant: dayOfYear % generalMessageCount)
+            }
+            if case .review = message { previousWasReview = true } else { previousWasReview = false }
+            return message
         }
-        if dueReviewCount > 0 {
-            return .review(count: dueReviewCount)
-        }
-        if index == 0 && dayStreak >= streakMessageMinimum {
-            return .streak(days: dayStreak)
-        }
-        let dayOfYear = calendar.ordinality(of: .day, in: .year, for: date) ?? 0
-        return .general(variant: dayOfYear % generalMessageCount)
     }
     
     private func reminderBody(_ message: ReminderMessage) -> String {
