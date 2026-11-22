@@ -308,20 +308,23 @@ class QuizViewModel {
                 duration: timeSpent,
                 completedAt: Date(),
                 outcomes: outcomes,
-                isComplete: isComplete
+                isComplete: isComplete,
+                extendsDayStreak: isComplete
             )
             
             statisticsRecorder.recordQuizSession(summary)
-            if isComplete && sessionKind == .daily {
+            let isDailyGoalCompleted = isComplete && sessionKind == .daily
+            if isDailyGoalCompleted {
                 statisticsRecorder.registerDailyGoal()
             }
-            
+
             lastSessionReport = SessionReport(
                 kind: sessionKind,
                 topicResults: SessionReport.topicResults(for: outcomes),
                 mistakeIds: outcomes.filter { !$0.isCorrect }.map(\.questionId),
                 dayStreak: statisticsRecorder.dayStreak,
-                review: nil
+                review: nil,
+                isDailyGoalCompleted: isDailyGoalCompleted
             )
             
             // Достижения за результат сессии (идеальный, быстрый) — только за пройденную до конца викторину
@@ -431,8 +434,12 @@ class QuizViewModel {
         }
         quizResult = result
 
-        // Продвигаем вопросы по расписанию повторения; выученные уходят из списка ошибок
-        let reviewSummary = statisticsRecorder.recordReviewAnswers(questionResults)
+        // Продвигаем вопросы по расписанию повторения; выученные уходят из списка ошибок.
+        // День в серию — только если повторение пройдено до конца
+        let reviewSummary = statisticsRecorder.recordReviewAnswers(
+            questionResults,
+            extendsDayStreak: questionResults.count == questions.count
+        )
         // Повторение тоже продлевает серию дней — «Постоянный» может открыться и здесь
         if !questionResults.isEmpty {
             achievementChecker.checkAchievements(achievementContext(), quizResult: nil)

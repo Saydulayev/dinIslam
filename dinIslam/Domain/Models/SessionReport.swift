@@ -62,6 +62,8 @@ struct SessionReport: Hashable {
     let mistakeIds: [String]
     let dayStreak: Int
     let review: ReviewSessionSummary?
+    /// Ежедневная практика пройдена до конца и засчитана. При досрочном завершении — false
+    var isDailyGoalCompleted = false
 
     /// Разбивка по темам имеет смысл, только если у вопросов указаны темы.
     /// В викторине по теме она повторяла бы общий результат

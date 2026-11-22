@@ -398,6 +398,17 @@ final class ExamViewModelTests: XCTestCase {
 
         XCTAssertEqual(recorder.summaries.first?.outcomes.map(\.questionId), ["q1"])
         XCTAssertEqual(recorder.summaries.first?.outcomes.first?.isCorrect, false)
+        XCTAssertEqual(recorder.summaries.first?.extendsDayStreak, false, "Прерванный экзамен не засчитывает день в серию")
+    }
+
+    /// Экзамен, пройденный до конца (с пропусками), засчитывает день в серию
+    func testFinishAfterAllQuestions_extendsDayStreak() async {
+        await viewModel.startExam(configuration: makeConfiguration(), language: "ru")
+        viewModel.skipQuestion()
+        viewModel.selectAnswer(at: 0)
+        viewModel.finishExam()
+
+        XCTAssertEqual(recorder.summaries.first?.extendsDayStreak, true)
     }
 
     func testFinishWithoutAnswers_recordsNothing() async {
@@ -450,7 +461,7 @@ private final class SpyStatisticsRecorder: QuizStatisticsRecording {
 
     func getWrongQuestions(from allQuestions: [Question], scope: MistakesReviewScope) -> [Question] { [] }
 
-    func recordReviewAnswers(_ answers: [String: Bool]) -> ReviewSessionSummary { ReviewSessionSummary() }
+    func recordReviewAnswers(_ answers: [String: Bool], extendsDayStreak: Bool) -> ReviewSessionSummary { ReviewSessionSummary() }
 
     func isBookmarked(_ questionId: String) -> Bool { false }
 

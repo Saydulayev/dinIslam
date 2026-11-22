@@ -264,7 +264,8 @@ final class StatsManagerReviewTests: XCTestCase {
             duration: 60,
             completedAt: now,
             outcomes: items,
-            isComplete: isComplete
+            isComplete: isComplete,
+            extendsDayStreak: isComplete
         )
     }
 
@@ -408,7 +409,7 @@ final class StatsManagerReviewTests: XCTestCase {
         let manager = makeManager()
         manager.recordQuizSession(summary([("q1", false)]))
 
-        let result = manager.recordReviewAnswers(["q1": true])
+        let result = manager.recordReviewAnswers(["q1": true], extendsDayStreak: true)
 
         XCTAssertEqual(result.notDue, 1)
         XCTAssertEqual(manager.stats.wrongQuestionIds, ["q1"], "Вопрос выучен только после интервальных повторений")
@@ -420,7 +421,7 @@ final class StatsManagerReviewTests: XCTestCase {
 
         for days in [1, 3, 7, 14] {
             now = now.addingTimeInterval(Double(days + 1) * 86_400)
-            _ = manager.recordReviewAnswers(["q1": true])
+            _ = manager.recordReviewAnswers(["q1": true], extendsDayStreak: true)
         }
 
         XCTAssertTrue(manager.stats.wrongQuestionIds.isEmpty)
@@ -457,11 +458,25 @@ final class StatsManagerReviewTests: XCTestCase {
         XCTAssertEqual(manager.stats.totalQuestionsStudied, 2)
         XCTAssertEqual(manager.stats.correctAnswers, 1)
         XCTAssertEqual(manager.stats.wrongQuestionIds, ["q2"])
-        XCTAssertEqual(manager.dayStreak, 1)
 
-        // Сессия не засчитана как пройденная викторина
+        // Сессия не засчитана как пройденная викторина и не начинает серию
         XCTAssertEqual(manager.stats.totalQuizzesCompleted, 0)
         XCTAssertTrue(manager.stats.recentQuizResults.isEmpty)
+        XCTAssertEqual(manager.dayStreak, 0)
+        XCTAssertFalse(manager.isActiveToday)
+    }
+
+    /// Прерванное повторение продвигает вопросы по расписанию, но день в серию не засчитывает
+    func testIncompleteReview_updatesScheduleButNotStreak() {
+        let manager = makeManager()
+        manager.recordQuizSession(summary([("q1", false)], isComplete: false))
+        now = now.addingTimeInterval(2 * 86_400)
+
+        let result = manager.recordReviewAnswers(["q1": true], extendsDayStreak: false)
+
+        XCTAssertEqual(result.advanced, 1)
+        XCTAssertEqual(manager.dayStreak, 0)
+        XCTAssertFalse(manager.isActiveToday)
     }
 
     func testIncompletePerfectQuiz_doesNotCountAsPerfectScore() {
@@ -931,7 +946,7 @@ final class WidgetSnapshotTests: XCTestCase {
     func testUpdater_buildsSnapshotFromStats() {
         let now = Date()
         let statsManager = StatsManager(userDefaults: defaults, now: { now })
-        statsManager.recordReviewAnswers(["q1": false, "q2": false])
+        statsManager.recordReviewAnswers(["q1": false, "q2": false], extendsDayStreak: true)
         let settingsManager = SettingsManager(userDefaults: defaults)
         let updater = WidgetUpdater(
             statsManager: statsManager,

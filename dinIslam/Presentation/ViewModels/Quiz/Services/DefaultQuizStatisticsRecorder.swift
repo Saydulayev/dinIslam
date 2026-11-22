@@ -41,8 +41,8 @@ final class DefaultQuizStatisticsRecorder: QuizStatisticsRecording {
         }
     }
     
-    func recordReviewAnswers(_ answers: [String: Bool]) -> ReviewSessionSummary {
-        statsManager.recordReviewAnswers(answers)
+    func recordReviewAnswers(_ answers: [String: Bool], extendsDayStreak: Bool) -> ReviewSessionSummary {
+        statsManager.recordReviewAnswers(answers, extendsDayStreak: extendsDayStreak)
     }
     
     func isBookmarked(_ questionId: String) -> Bool {

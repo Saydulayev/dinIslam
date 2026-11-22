@@ -499,7 +499,9 @@ class ExamViewModel {
             duration: totalTimeSpent,
             completedAt: completedAt,
             outcomes: outcomes,
-            isComplete: false
+            isComplete: false,
+            // День в серию — только если дошли до конца: ответ, пропуск или истёкшее время на каждый вопрос
+            extendsDayStreak: outcomes.count == questions.count
         )
         statisticsRecorder.recordQuizSession(summary)
         

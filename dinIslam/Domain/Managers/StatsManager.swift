@@ -62,7 +62,9 @@ class StatsManager {
                 reviewSchedule.registerMistake(outcome.questionId, at: summary.completedAt)
             }
         }
-        dailyProgress.registerActivity(at: summary.completedAt)
+        if summary.extendsDayStreak {
+            dailyProgress.registerActivity(at: summary.completedAt)
+        }
         
         saveStats()
         saveReviewSchedule()
@@ -72,8 +74,9 @@ class StatsManager {
     
     /// Итог повторения ошибок: правильные ответы в срок продвигают вопрос по расписанию,
     /// ошибки возвращают его к началу. Выученные вопросы убираются из списка ошибок.
+    /// День в серию засчитывается, только если повторение пройдено до конца.
     @discardableResult
-    func recordReviewAnswers(_ answers: [String: Bool]) -> ReviewSessionSummary {
+    func recordReviewAnswers(_ answers: [String: Bool], extendsDayStreak: Bool) -> ReviewSessionSummary {
         let date = now()
         var summary = ReviewSessionSummary()
         
@@ -104,7 +107,7 @@ class StatsManager {
         summary.remaining = reviewSchedule.count
         summary.nextDueDate = reviewSchedule.nextDueDate(after: date)
         
-        if !answers.isEmpty {
+        if extendsDayStreak && !answers.isEmpty {
             dailyProgress.registerActivity(at: date)
         }
         

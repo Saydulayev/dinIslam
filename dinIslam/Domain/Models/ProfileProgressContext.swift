@@ -24,6 +24,9 @@ struct QuizSessionSummary: Codable, Equatable {
     /// false — викторину завершили досрочно или это экзамен: ответы учитываются,
     /// но сессия не считается пройденной викториной (серии, история, достижения)
     var isComplete: Bool = true
+    /// Сессия пройдена до конца и засчитывает день в серию. Прерванная — нет,
+    /// даже если ответы учтены. У экзамена isComplete всегда false, а день засчитывается
+    var extendsDayStreak: Bool = true
 
     var incorrectAnswers: Int {
         return totalQuestions - correctAnswers

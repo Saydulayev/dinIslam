@@ -31,14 +31,14 @@ struct SessionReportSections: View {
 
     @ViewBuilder
     private var streakBanner: some View {
-        if report.kind == .daily || report.dayStreak > 1 {
+        if report.isDailyGoalCompleted || report.dayStreak > 1 {
             HStack(spacing: DesignTokens.Spacing.md) {
                 Image(systemName: "flame.fill")
                     .font(.system(size: DesignTokens.Sizes.iconLarge))
                     .foregroundStyle(DesignTokens.Colors.iconOrange)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    if report.kind == .daily {
+                    if report.isDailyGoalCompleted {
                         Text("result.dailyGoal.completed".localized)
                             .font(DesignTokens.Typography.secondarySemibold)
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
@@ -231,7 +231,8 @@ enum ReviewDateText {
                 ],
                 mistakeIds: ["q1"],
                 dayStreak: 4,
-                review: nil
+                review: nil,
+                isDailyGoalCompleted: true
             ),
             onRepeatMistakes: { _ in }
         )
