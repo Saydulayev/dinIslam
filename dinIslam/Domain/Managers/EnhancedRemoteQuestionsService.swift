@@ -5,6 +5,7 @@
 //  Created by Saydulayev on 20.10.25.
 //
 
+import CryptoKit
 import Foundation
 import Observation
 import OSLog
@@ -195,6 +196,10 @@ class EnhancedRemoteQuestionsService {
     @ObservationIgnored private let networkManager: NetworkManager
     @ObservationIgnored private let cacheManager: CacheManager
     @ObservationIgnored private let configuration: CacheConfiguration
+    /// Подпись файлов с GitHub (QuestionsSignature.swift)
+    @ObservationIgnored private let signaturePolicy: QuestionsSignaturePolicy
+    /// id вопросов, с которыми сверяется новый файл; nil — встроенный банк
+    @ObservationIgnored private let referenceQuestionIds: ((AppLanguage) -> Set<String>)?
     
     /// Разобранные вопросы по языку: файл кэша читается и разбирается один раз за запуск
     @ObservationIgnored private var memoryCache: [AppLanguage: CachedQuestions] = [:]
@@ -212,22 +217,44 @@ class EnhancedRemoteQuestionsService {
         let timestamp: Date
     }
     
+    /// Почему файл с GitHub не принят. Пользователю не показывается: остаются кэш и встроенные вопросы
+    enum RemoteBankRejection: Error {
+        case invalidSignature
+        case tooFewKnownQuestions(retained: Int, reference: Int)
+    }
+    
+    /// Какую долю вопросов эталонного банка должен сохранить новый файл. id вопросов только добавляются
+    /// (прогресс привязан к id), поэтому файл без большей части известных вопросов — ошибка выгрузки или
+    /// подмена. Иначе урезанный файл засчитал бы «весь банк пройден», открыл достижения за весь банк
+    /// (они навсегда расходятся по iCloud) и предложил бы «Начать заново»
+    static let minimumRetainedShare = 0.9
+    
     init(
         networkManager: NetworkManager = NetworkManager(),
         cacheManager: CacheManager = CacheManager(),
-        configuration: CacheConfiguration = .default
+        configuration: CacheConfiguration = .default,
+        signaturePolicy: QuestionsSignaturePolicy = .default,
+        referenceQuestionIds: ((AppLanguage) -> Set<String>)? = nil
     ) {
         self.networkManager = networkManager
         self.cacheManager = cacheManager
         self.configuration = configuration
+        self.signaturePolicy = signaturePolicy
+        self.referenceQuestionIds = referenceQuestionIds
         
         // Кэш прежнего формата не содержит тем и объяснений, а при неизменном ETag (304) обновился бы не скоро
         AppLanguage.allCases.forEach { cacheManager.invalidateCache(for: "questions_\($0.rawValue)") }
+        if QuestionsSignaturePolicy.publicKeyBase64 != nil {
+            AppLanguage.allCases.forEach { cacheManager.invalidateCache(for: "questions_v2_\($0.rawValue)") }
+        }
     }
     
-    /// Версия в ключе сбрасывает кэш, когда в модели Question появляются новые поля
+    /// Версия в ключе сбрасывает кэш, когда в модели Question появляются новые поля.
+    /// С ключом подписи — отдельный кэш: файл, скачанный без проверки подписи, не используется
+    /// (иначе по ответу 304 он остался бы до следующей правки банка)
     static func cacheKey(for language: AppLanguage) -> String {
-        "questions_v2_\(language.rawValue)"
+        let signed = QuestionsSignaturePolicy.publicKeyBase64 == nil ? "" : "s"
+        return "questions_v2\(signed)_\(language.rawValue)"
     }
     
     // MARK: - Public Methods
@@ -443,17 +470,10 @@ class EnhancedRemoteQuestionsService {
         
         AppLogger.info("EnhancedRemoteQuestionsService: Attempting to fetch from \(urlString) with ETag support", category: AppLogger.network)
         
-        // Make request with ETag support
-        // Note: We pass nil for cachedData; on 304 we return our cached [Question] data instead.
-        // LossyDecodable: a question that can't be decoded is skipped, not the whole file.
-        let response = try await networkManager.requestWithMetadata(
-            url: urlString,
-            responseType: [LossyDecodable<RemoteQuestion>].self,
-            cachedEtag: cachedEtag,
-            cachedData: nil
-        )
+        // Raw bytes first: the signature is checked before the file is decoded
+        let response = try await networkManager.requestDataWithMetadata(url: urlString, cachedEtag: cachedEtag)
         
-        // If 304 Not Modified, return cached Question data
+        // If 304 Not Modified, return cached Question data (it was checked when it was downloaded)
         if response.notModified {
             guard let cachedQuestions = cachedData else {
                 throw NetworkError.unknownError(NSError(domain: "No cached data for 304 response", code: 304))
@@ -467,9 +487,20 @@ class EnhancedRemoteQuestionsService {
             )
         }
         
-        // If content was modified (200), convert and validate: invalid questions are skipped,
+        try await verifySignature(of: response.data, fileURL: urlString)
+        
+        // LossyDecodable: a question that can't be decoded is skipped, not the whole file.
+        let items: [LossyDecodable<RemoteQuestion>]
+        do {
+            items = try JSONDecoder().decode([LossyDecodable<RemoteQuestion>].self, from: response.data)
+        } catch {
+            throw NetworkError.decodingError(error)
+        }
+        
+        // Convert and validate: invalid questions are skipped,
         // the file is rejected only when no valid question is left
-        let questions = try QuestionsFile.questions(from: response.data)
+        let questions = try QuestionsFile.questions(from: items)
+        try checkRetainsKnownQuestions(questions, language: language)
         AppLogger.info("EnhancedRemoteQuestionsService: Loaded \(questions.count) valid questions", category: AppLogger.network)
         
         return NetworkResponse(
@@ -478,6 +509,41 @@ class EnhancedRemoteQuestionsService {
             lastModified: response.lastModified,
             statusCode: response.statusCode
         )
+    }
+    
+    /// С ключом в QuestionsSignaturePolicy файл принимается только с верной подписью (файл .sig рядом).
+    /// Если файл и подпись на GitHub ненадолго расходятся (кэш CDN), файл не принимается — повтор при следующем запуске
+    private func verifySignature(of data: Data, fileURL: String) async throws {
+        guard case .required(let publicKey) = signaturePolicy else { return }
+        guard let publicKey else {
+            AppLogger.error("Questions signing key is invalid: remote questions are not accepted", category: AppLogger.network)
+            throw RemoteBankRejection.invalidSignature
+        }
+        let signature = try await networkManager.requestDataWithMetadata(
+            url: QuestionsSignaturePolicy.signatureURL(for: fileURL)
+        )
+        guard QuestionsSignaturePolicy.isValid(signature: signature.data, for: data, publicKey: publicKey) else {
+            AppLogger.error("Questions file signature is invalid, keeping cached questions", category: AppLogger.network)
+            throw RemoteBankRejection.invalidSignature
+        }
+    }
+    
+    private func checkRetainsKnownQuestions(_ questions: [Question], language: AppLanguage) throws {
+        let reference = referenceQuestionIds?(language) ?? Set(loadLocalQuestions(for: language).map(\.id))
+        guard !Self.retainsKnownQuestions(questions.map(\.id), reference: reference) else { return }
+        let retained = reference.intersection(questions.map(\.id)).count
+        AppLogger.error(
+            "Remote questions file keeps only \(retained) of \(reference.count) known questions, keeping cached questions",
+            category: AppLogger.network
+        )
+        throw RemoteBankRejection.tooFewKnownQuestions(retained: retained, reference: reference.count)
+    }
+    
+    /// Новый файл сохраняет не меньше `minimumRetainedShare` вопросов эталонного банка
+    static func retainsKnownQuestions(_ ids: [String], reference: Set<String>) -> Bool {
+        guard !reference.isEmpty else { return true }
+        let retained = reference.intersection(ids).count
+        return Double(retained) >= Double(reference.count) * minimumRetainedShare
     }
     
     private func loadLocalQuestions(for language: AppLanguage) -> [Question] {

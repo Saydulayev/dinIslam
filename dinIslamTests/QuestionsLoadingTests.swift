@@ -8,6 +8,7 @@
 //  потоку (SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor).
 //
 
+import CryptoKit
 import XCTest
 @testable import dinIslam
 
@@ -250,6 +251,126 @@ final class QuestionsLoadingTests: XCTestCase {
         XCTAssertEqual(cache.getCachedDataWithMetadata([Question].self, for: EnhancedRemoteQuestionsService.cacheKey(for: .russian))?.etag, "\"v1\"")
     }
 
+    // MARK: - Защита от испорченного или подменённого файла
+
+    /// Файл без большей части известных вопросов (обрезан при выгрузке или подменён) не принимается
+    @MainActor
+    func testUpdateWithoutMostKnownQuestions_isRejected_keepsOldCache() async {
+        let known = (1...10).map { "q\($0)" }
+        StubURLProtocol.respond(status: 200, etag: "\"v2\"", body: Self.remoteJSON(ids: ["q1", "q2", "q3"]))
+        let (service, cache) = makeService(referenceIds: Set(known))
+        cache.cacheData(Self.questions(ids: known), for: EnhancedRemoteQuestionsService.cacheKey(for: .russian), etag: "\"v1\"")
+
+        let questions = await service.forceSync(for: .russian)
+
+        XCTAssertEqual(questions.map(\.id), known)
+        XCTAssertEqual(cache.getCachedDataWithMetadata([Question].self, for: EnhancedRemoteQuestionsService.cacheKey(for: .russian))?.etag, "\"v1\"")
+    }
+
+    /// Новые вопросы добавляются, а один удалённый из десяти не мешает обновлению
+    @MainActor
+    func testUpdateKeepingKnownQuestions_isAccepted() async {
+        let known = (1...10).map { "q\($0)" }
+        let remote = Array(known.dropFirst()) + ["q11", "q12"]
+        StubURLProtocol.respond(status: 200, etag: "\"v2\"", body: Self.remoteJSON(ids: remote))
+        let (service, _) = makeService(referenceIds: Set(known))
+
+        let questions = await service.forceSync(for: .russian)
+
+        XCTAssertEqual(questions.map(\.id), remote)
+    }
+
+    @MainActor
+    func testRetainsKnownQuestions_threshold() {
+        let reference = Set((1...10).map { "q\($0)" })
+        XCTAssertTrue(EnhancedRemoteQuestionsService.retainsKnownQuestions((1...9).map { "q\($0)" }, reference: reference))
+        XCTAssertFalse(EnhancedRemoteQuestionsService.retainsKnownQuestions((1...8).map { "q\($0)" }, reference: reference))
+        XCTAssertTrue(EnhancedRemoteQuestionsService.retainsKnownQuestions(["x"], reference: []))
+    }
+
+    /// Ответ больше предела не разбирается, кэш остаётся
+    @MainActor
+    func testOversizedResponse_isRejected_keepsOldCache() async {
+        StubURLProtocol.respond(status: 200, etag: "\"v2\"", body: Self.remoteJSON(ids: (1...50).map { "n\($0)" }))
+        let (service, cache) = makeService(maxResponseSize: 1024)
+        cache.cacheData(Self.questions(ids: ["c1"]), for: EnhancedRemoteQuestionsService.cacheKey(for: .russian), etag: "\"v1\"")
+
+        let questions = await service.forceSync(for: .russian)
+
+        XCTAssertEqual(questions.map(\.id), ["c1"])
+    }
+
+    /// С ключом файл с верной подписью принимается
+    @MainActor
+    func testSignedFile_withValidSignature_isAccepted() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let body = Self.remoteJSON(ids: ["s1", "s2"])
+        StubURLProtocol.respond(status: 200, etag: "\"v2\"", body: body)
+        let signature = try key.signature(for: body).base64EncodedString() + "\n"
+        StubURLProtocol.respond(path: "questions.json.sig", status: 200, body: Data(signature.utf8))
+        let (service, _) = makeService(signaturePolicy: .required(key.publicKey))
+
+        let questions = await service.forceSync(for: .russian)
+
+        XCTAssertEqual(questions.map(\.id), ["s1", "s2"])
+        XCTAssertEqual(StubURLProtocol.requests.last?.url?.lastPathComponent, "questions.json.sig")
+    }
+
+    /// Подпись другим ключом, изменённый файл или нет подписи — файл не принимается, кэш остаётся
+    @MainActor
+    func testSignedFile_withInvalidOrMissingSignature_isRejected() async throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let body = Self.remoteJSON(ids: ["s1", "s2"])
+        let otherKeySignature = try Curve25519.Signing.PrivateKey().signature(for: body).base64EncodedString()
+        let tamperedSignature = try key.signature(for: Self.remoteJSON(ids: ["s1"])).base64EncodedString()
+        let cases: [(String, Int, Data)] = [
+            ("other key", 200, Data(otherKeySignature.utf8)),
+            ("tampered file", 200, Data(tamperedSignature.utf8)),
+            ("not base64", 200, Data("not a signature".utf8)),
+            ("missing", 404, Data("404: Not Found".utf8))
+        ]
+
+        for (name, status, signature) in cases {
+            StubURLProtocol.reset()
+            StubURLProtocol.respond(status: 200, etag: "\"v2\"", body: body)
+            StubURLProtocol.respond(path: "questions.json.sig", status: status, body: signature)
+            let (service, cache) = makeService(signaturePolicy: .required(key.publicKey))
+            cache.cacheData(Self.questions(ids: ["c1"]), for: EnhancedRemoteQuestionsService.cacheKey(for: .russian), etag: "\"v1\"")
+
+            let questions = await service.forceSync(for: .russian)
+
+            XCTAssertEqual(questions.map(\.id), ["c1"], name)
+        }
+    }
+
+    /// Ключ задан с ошибкой — не принимается ни один файл (а не «проверка выключена»)
+    @MainActor
+    func testSignaturePolicy_invalidKey_rejectsEverything() async {
+        StubURLProtocol.respond(status: 200, etag: "\"v2\"", body: Self.remoteJSON(ids: ["s1"]))
+        let (service, cache) = makeService(signaturePolicy: .required(nil))
+        cache.cacheData(Self.questions(ids: ["c1"]), for: EnhancedRemoteQuestionsService.cacheKey(for: .russian), etag: "\"v1\"")
+
+        let questions = await service.forceSync(for: .russian)
+
+        XCTAssertEqual(questions.map(\.id), ["c1"])
+    }
+
+    /// Ключ в приложении (если задан) читается: опечатка в ключе выключила бы обновления вопросов
+    @MainActor
+    func testConfiguredPublicKey_isValid() {
+        guard let base64 = QuestionsSignaturePolicy.publicKeyBase64 else { return }
+        XCTAssertNotNil(QuestionsSignaturePolicy.publicKey(base64: base64))
+    }
+
+    /// Встроенные банки проходят сверку сами с собой и друг с другом (id в языках одинаковые)
+    @MainActor
+    func testBundledBanks_passRetainedQuestionsCheck() throws {
+        let russian = try QuestionsFile.loadBundled(for: .russian).map(\.id)
+        let english = try QuestionsFile.loadBundled(for: .english).map(\.id)
+        XCTAssertTrue(EnhancedRemoteQuestionsService.retainsKnownQuestions(russian, reference: Set(english)))
+        XCTAssertTrue(EnhancedRemoteQuestionsService.retainsKnownQuestions(english, reference: Set(russian)))
+    }
+
     // MARK: - Встроенные вопросы
 
     /// Нет сети и нет кэша → загружаются вопросы, встроенные в приложение.
@@ -320,23 +441,51 @@ final class QuestionsLoadingTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func makeService(ttl: TimeInterval = 6 * 60 * 60) -> (EnhancedRemoteQuestionsService, CacheManager) {
-        let (service, cache, _) = makeServiceWithNetwork(ttl: ttl)
+    private func makeService(
+        ttl: TimeInterval = 6 * 60 * 60,
+        maxResponseSize: Int = 5 * 1024 * 1024,
+        signaturePolicy: QuestionsSignaturePolicy = .disabled,
+        referenceIds: Set<String> = []
+    ) -> (EnhancedRemoteQuestionsService, CacheManager) {
+        let (service, cache, _) = makeServiceWithNetwork(
+            ttl: ttl,
+            maxResponseSize: maxResponseSize,
+            signaturePolicy: signaturePolicy,
+            referenceIds: referenceIds
+        )
         return (service, cache)
     }
 
-    private func makeServiceWithNetwork(ttl: TimeInterval) -> (EnhancedRemoteQuestionsService, CacheManager, NetworkManager) {
+    /// По умолчанию без подписи и без сверки со встроенным банком: в тестах банки из нескольких вопросов
+    private func makeServiceWithNetwork(
+        ttl: TimeInterval,
+        maxResponseSize: Int = 5 * 1024 * 1024,
+        signaturePolicy: QuestionsSignaturePolicy = .disabled,
+        referenceIds: Set<String> = []
+    ) -> (EnhancedRemoteQuestionsService, CacheManager, NetworkManager) {
         let sessionConfig = URLSessionConfiguration.ephemeral
         sessionConfig.protocolClasses = [StubURLProtocol.self]
         sessionConfig.urlCache = nil
         let network = NetworkManager(
-            configuration: NetworkConfiguration(timeout: 5, maxRetries: 0, retryDelay: 0, maxRetryDelay: 0),
+            configuration: NetworkConfiguration(
+                timeout: 5,
+                maxRetries: 0,
+                retryDelay: 0,
+                maxRetryDelay: 0,
+                maxResponseSize: maxResponseSize
+            ),
             session: URLSession(configuration: sessionConfig),
             monitorsNetwork: false
         )
         let cacheConfig = CacheConfiguration(ttl: ttl, maxCacheSize: 10 * 1024 * 1024, compressionEnabled: false)
         let cache = CacheManager(configuration: cacheConfig, cacheDirectory: cacheDirectory)
-        let service = EnhancedRemoteQuestionsService(networkManager: network, cacheManager: cache, configuration: cacheConfig)
+        let service = EnhancedRemoteQuestionsService(
+            networkManager: network,
+            cacheManager: cache,
+            configuration: cacheConfig,
+            signaturePolicy: signaturePolicy,
+            referenceQuestionIds: { _ in referenceIds }
+        )
         return (service, cache, network)
     }
 
@@ -377,6 +526,8 @@ private final class StubURLProtocol: URLProtocol {
 
     private static let lock = NSLock()
     private static var stub: Stub?
+    /// Ответы для отдельных файлов (по последнему компоненту пути), например questions.json.sig
+    private static var pathStubs: [String: Stub] = [:]
     private static var _requests: [URLRequest] = []
 
     static var requests: [URLRequest] {
@@ -389,6 +540,11 @@ private final class StubURLProtocol: URLProtocol {
         stub = .response(status: status, etag: etag, body: body)
     }
 
+    static func respond(path: String, status: Int, body: Data) {
+        lock.lock(); defer { lock.unlock() }
+        pathStubs[path] = .response(status: status, etag: nil, body: body)
+    }
+
     static func fail(with error: Error) {
         lock.lock(); defer { lock.unlock() }
         stub = .failure(error)
@@ -397,6 +553,7 @@ private final class StubURLProtocol: URLProtocol {
     static func reset() {
         lock.lock(); defer { lock.unlock() }
         stub = nil
+        pathStubs = [:]
         _requests = []
     }
 
@@ -406,7 +563,7 @@ private final class StubURLProtocol: URLProtocol {
     override func startLoading() {
         Self.lock.lock()
         Self._requests.append(request)
-        let current = Self.stub
+        let current = request.url.flatMap { Self.pathStubs[$0.lastPathComponent] } ?? Self.stub
         Self.lock.unlock()
 
         switch current {

@@ -18,6 +18,7 @@ enum NetworkError: Error, LocalizedError {
     case clientError(Int)
     case timeout
     case decodingError(Error)
+    case responseTooLarge(Int)
     case unknownError(Error)
     
     var errorDescription: String? {
@@ -34,6 +35,8 @@ enum NetworkError: Error, LocalizedError {
             return "Request timeout"
         case .decodingError(let error):
             return "Decoding error: \(error.localizedDescription)"
+        case .responseTooLarge(let size):
+            return "Response is too large: \(size) bytes"
         case .unknownError(let error):
             return "Unknown error: \(error.localizedDescription)"
         }
@@ -43,7 +46,7 @@ enum NetworkError: Error, LocalizedError {
         switch self {
         case .noInternetConnection, .timeout, .serverError:
             return true
-        case .invalidURL, .clientError, .decodingError, .unknownError:
+        case .invalidURL, .clientError, .decodingError, .responseTooLarge, .unknownError:
             return false
         }
     }
@@ -72,6 +75,9 @@ struct NetworkConfiguration {
     let maxRetries: Int
     let retryDelay: TimeInterval
     let maxRetryDelay: TimeInterval
+    /// Больше этого ответ не разбирается: файлы вопросов сейчас около 300 КБ,
+    /// а испорченный файл в десятки мегабайт подвешивал бы приложение при каждом запуске
+    var maxResponseSize: Int = 5 * 1024 * 1024
     
     static let `default` = NetworkConfiguration(
         timeout: 30.0,
@@ -131,85 +137,15 @@ class NetworkManager {
         monitor.start(queue: queue)
     }
     
-    // MARK: - Generic Request Method
-    func request<T: Codable>(
-        url: String,
-        responseType: T.Type,
-        retryCount: Int = 0
-    ) async throws -> T {
-        guard isConnected else {
-            throw NetworkError.noInternetConnection
-        }
-        
-        guard let url = URL(string: url) else {
-            throw NetworkError.invalidURL
-        }
-        
-        do {
-            let (data, response) = try await session.data(from: url)
-            
-            guard let httpResponse = response as? HTTPURLResponse else {
-                throw NetworkError.unknownError(NSError(domain: "Invalid response", code: -1))
-            }
-            
-            switch httpResponse.statusCode {
-            case 200...299:
-                let decodedResponse = try JSONDecoder().decode(T.self, from: data)
-                return decodedResponse
-                
-            case 400...499:
-                let error = NetworkError.clientError(httpResponse.statusCode)
-                throw error
-                
-            case 500...599:
-                let error = NetworkError.serverError(httpResponse.statusCode)
-                if error.isRetryable && retryCount < configuration.maxRetries {
-                    return try await retryRequest(url: url, responseType: responseType, retryCount: retryCount + 1)
-                }
-                throw error
-                
-            default:
-                throw NetworkError.unknownError(NSError(domain: "Unknown status code", code: httpResponse.statusCode))
-            }
-            
-        } catch let error as NetworkError {
-            if error.isRetryable && retryCount < configuration.maxRetries {
-                return try await retryRequest(url: url, responseType: responseType, retryCount: retryCount + 1)
-            }
-            throw error
-        } catch {
-            let networkError = NetworkError.unknownError(error)
-            if networkError.isRetryable && retryCount < configuration.maxRetries {
-                return try await retryRequest(url: url, responseType: responseType, retryCount: retryCount + 1)
-            }
-            throw networkError
-        }
-    }
-    
-    private func retryRequest<T: Codable>(
-        url: URL,
-        responseType: T.Type,
-        retryCount: Int
-    ) async throws -> T {
-        let delay = min(
-            self.configuration.retryDelay * pow(2.0, Double(retryCount - 1)),
-            self.configuration.maxRetryDelay
-        )
-        
-        AppLogger.network.info("Retrying request in \(delay) seconds (attempt \(retryCount + 1)/\(self.configuration.maxRetries))")
-        
-        try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-        return try await request(url: url.absoluteString, responseType: responseType, retryCount: retryCount)
-    }
-    
     // MARK: - Request with ETag Support
-    func requestWithMetadata<T: Codable>(
+    
+    /// Ответ сервера без разбора: нужен, чтобы проверить подпись файла до декодирования.
+    /// При 304 `data` пустые — вызывающий использует свой кэш
+    func requestDataWithMetadata(
         url: String,
-        responseType: T.Type,
         cachedEtag: String? = nil,
-        cachedData: T? = nil,
         retryCount: Int = 0
-    ) async throws -> NetworkResponse<T> {
+    ) async throws -> NetworkResponse<Data> {
         guard isConnected else {
             throw NetworkError.noInternetConnection
         }
@@ -239,59 +175,32 @@ class NetworkManager {
             
             switch httpResponse.statusCode {
             case 304:
-                // Not Modified
                 AppLogger.network.info("Content not modified (304)")
-                // For 304, we return a special response with empty data
-                // The caller is responsible for using their cached data
-                // We decode an empty array for the response type (works for array types)
-                let emptyData = Data("[]".utf8)
-                let emptyResponse = try? JSONDecoder().decode(T.self, from: emptyData)
-                
-                // If we can't decode empty data, use cached data if available
-                if let decoded = emptyResponse {
-                    return NetworkResponse(
-                        data: decoded,
-                        etag: newEtag ?? cachedEtag,
-                        lastModified: lastModified,
-                        statusCode: 304
-                    )
-                } else if let cachedData = cachedData {
-                    return NetworkResponse(
-                        data: cachedData,
-                        etag: newEtag ?? cachedEtag,
-                        lastModified: lastModified,
-                        statusCode: 304
-                    )
-                } else {
-                    throw NetworkError.unknownError(NSError(domain: "Cannot handle 304 response without cached data", code: 304))
-                }
+                return NetworkResponse(
+                    data: Data(),
+                    etag: newEtag ?? cachedEtag,
+                    lastModified: lastModified,
+                    statusCode: 304
+                )
                 
             case 200...299:
-                let decodedResponse = try JSONDecoder().decode(T.self, from: data)
+                guard data.count <= configuration.maxResponseSize else {
+                    AppLogger.network.error("Response too large: \(data.count) bytes")
+                    throw NetworkError.responseTooLarge(data.count)
+                }
                 AppLogger.network.info("Content updated (200), new ETag: \(newEtag ?? "none")")
                 return NetworkResponse(
-                    data: decodedResponse,
+                    data: data,
                     etag: newEtag,
                     lastModified: lastModified,
                     statusCode: httpResponse.statusCode
                 )
                 
             case 400...499:
-                let error = NetworkError.clientError(httpResponse.statusCode)
-                throw error
+                throw NetworkError.clientError(httpResponse.statusCode)
                 
             case 500...599:
-                let error = NetworkError.serverError(httpResponse.statusCode)
-                if error.isRetryable && retryCount < configuration.maxRetries {
-                    return try await retryRequestWithMetadata(
-                        url: url,
-                        responseType: responseType,
-                        cachedEtag: cachedEtag,
-                        cachedData: cachedData,
-                        retryCount: retryCount + 1
-                    )
-                }
-                throw error
+                throw NetworkError.serverError(httpResponse.statusCode)
                 
             default:
                 throw NetworkError.unknownError(NSError(domain: "Unknown status code", code: httpResponse.statusCode))
@@ -299,37 +208,49 @@ class NetworkManager {
             
         } catch let error as NetworkError {
             if error.isRetryable && retryCount < configuration.maxRetries {
-                return try await retryRequestWithMetadata(
-                    url: url,
-                    responseType: responseType,
-                    cachedEtag: cachedEtag,
-                    cachedData: cachedData,
-                    retryCount: retryCount + 1
-                )
+                return try await retryRequestDataWithMetadata(url: url, cachedEtag: cachedEtag, retryCount: retryCount + 1)
             }
             throw error
         } catch {
             let networkError = NetworkError.unknownError(error)
             if networkError.isRetryable && retryCount < configuration.maxRetries {
-                return try await retryRequestWithMetadata(
-                    url: url,
-                    responseType: responseType,
-                    cachedEtag: cachedEtag,
-                    cachedData: cachedData,
-                    retryCount: retryCount + 1
-                )
+                return try await retryRequestDataWithMetadata(url: url, cachedEtag: cachedEtag, retryCount: retryCount + 1)
             }
             throw networkError
         }
     }
     
-    private func retryRequestWithMetadata<T: Codable>(
+    /// То же с разбором JSON. При 304 — пустой массив (для типов-массивов) или `cachedData`
+    func requestWithMetadata<T: Codable>(
         url: String,
         responseType: T.Type,
-        cachedEtag: String?,
-        cachedData: T?,
-        retryCount: Int
+        cachedEtag: String? = nil,
+        cachedData: T? = nil
     ) async throws -> NetworkResponse<T> {
+        let raw = try await requestDataWithMetadata(url: url, cachedEtag: cachedEtag)
+        
+        if raw.notModified {
+            if let decoded = try? JSONDecoder().decode(T.self, from: Data("[]".utf8)) {
+                return NetworkResponse(data: decoded, etag: raw.etag, lastModified: raw.lastModified, statusCode: 304)
+            } else if let cachedData {
+                return NetworkResponse(data: cachedData, etag: raw.etag, lastModified: raw.lastModified, statusCode: 304)
+            }
+            throw NetworkError.unknownError(NSError(domain: "Cannot handle 304 response without cached data", code: 304))
+        }
+        
+        do {
+            let decoded = try JSONDecoder().decode(T.self, from: raw.data)
+            return NetworkResponse(data: decoded, etag: raw.etag, lastModified: raw.lastModified, statusCode: raw.statusCode)
+        } catch {
+            throw NetworkError.decodingError(error)
+        }
+    }
+    
+    private func retryRequestDataWithMetadata(
+        url: String,
+        cachedEtag: String?,
+        retryCount: Int
+    ) async throws -> NetworkResponse<Data> {
         let delay = min(
             self.configuration.retryDelay * pow(2.0, Double(retryCount - 1)),
             self.configuration.maxRetryDelay
@@ -338,13 +259,7 @@ class NetworkManager {
         AppLogger.network.info("Retrying metadata request in \(delay) seconds (attempt \(retryCount + 1)/\(self.configuration.maxRetries))")
         
         try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-        return try await requestWithMetadata(
-            url: url,
-            responseType: responseType,
-            cachedEtag: cachedEtag,
-            cachedData: cachedData,
-            retryCount: retryCount
-        )
+        return try await requestDataWithMetadata(url: url, cachedEtag: cachedEtag, retryCount: retryCount)
     }
 }
 

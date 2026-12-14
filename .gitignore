@@ -139,3 +139,7 @@ Temporary Items
 
 # graphify — граф проекта, строится локально
 graphify-out/
+
+# Закрытый ключ подписи вопросов (scripts/sign_questions.sh) — никогда не в git
+*.key
+*.pem
