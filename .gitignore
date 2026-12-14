@@ -143,3 +143,7 @@ graphify-out/
 # Закрытый ключ подписи вопросов (scripts/sign_questions.sh) — никогда не в git
 *.key
 *.pem
+
+# Кэш Python (scripts/check_questions.py)
+__pycache__/
+*.pyc
