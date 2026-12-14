@@ -69,7 +69,18 @@ struct Answer: Codable, Identifiable, Equatable {
         #"\ball\s+(of\s+)?(the\s+)?(above|listed|mentioned|these|options|answers)\b"#,
         #"\ball\s+of\s+them\b"#,
         #"\bnone\s+of\s+(the\s+above|these|them)\b"#,
-        #"^\s*(on\s+)?both\b"#
+        #"^\s*(on\s+)?both\b"#,
+        // «Всё это является сунной», «Все три варианта…», «Во всех трёх значениях», «Все версии возможны»
+        #"^\s*вс[её]\s+это\b"#,
+        #"\bвсе\s+(три|четыре|пять)\s+(вариант|категори|значени|ответ|верси)"#,
+        #"\bво\s+всех\s+(тр[её]х|четыр[её]х|этих|перечисленн)"#,
+        #"^\s*все\s+версии\b"#,
+        #"\bвсех\s+(этих\s+)?категорий\b"#,
+        #"^\s*all\s+of\s+this\b"#,
+        #"\ball\s+(three|four|five)\s+(options|categories|meanings|answers|variants|versions)\b"#,
+        #"\bin\s+all\s+(three|four|five|these)\b"#,
+        #"^\s*all\s+versions\b"#,
+        #"\bof\s+all\s+(these\s+)?categories\b"#
     ].compactMap { try? NSRegularExpression(pattern: $0, options: .caseInsensitive) }
 }
 
