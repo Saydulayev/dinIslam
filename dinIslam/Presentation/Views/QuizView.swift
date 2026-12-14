@@ -76,6 +76,9 @@ struct QuizView: View {
                             .progressViewStyle(LinearProgressViewStyle(tint: DesignTokens.Colors.iconBlue))
                             .scaleEffect(x: 1, y: 1.5, anchor: .center)
                     }
+                    // VoiceOver: одна строка «Вопрос, 3 / 20. Счёт, 2» вместо четырёх отдельных элементов и полосы
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: "\("quiz.question".localized), \(progressText). \("quiz.score".localized), \(viewModel.correctAnswers)"))
                     .padding(.horizontal, DesignTokens.Spacing.xxl)
                     .padding(.vertical, DesignTokens.Spacing.md)
                     // Убираем фон, чтобы был виден градиент как на главном экране
