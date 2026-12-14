@@ -325,6 +325,11 @@ final class StartViewModel {
         navigationPath = navigationCoordinator.navigationPath
     }
     
+    func showMistakes() {
+        navigationCoordinator.showMistakes()
+        navigationPath = navigationCoordinator.navigationPath
+    }
+    
     func loadAllQuestions() async throws -> [Question] {
         try await quizUseCase.loadAllQuestions(language: cachedLanguageCode)
     }

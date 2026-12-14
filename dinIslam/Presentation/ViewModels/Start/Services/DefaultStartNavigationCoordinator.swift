@@ -47,6 +47,10 @@ final class DefaultStartNavigationCoordinator: StartNavigationCoordinating {
         navigationPath.append(StartRoute.bookmarks)
     }
     
+    func showMistakes() {
+        navigationPath.append(StartRoute.mistakes)
+    }
+    
     func resetNavigation() {
         navigationPath = NavigationPath()
     }

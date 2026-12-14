@@ -22,6 +22,7 @@ enum StartRoute: Hashable {
     case examHistory
     case topics
     case bookmarks
+    case mistakes
     case bankCompletion(totalQuestions: Int)
     
     struct ResultSnapshot: Hashable {
@@ -170,6 +171,9 @@ struct StartView: View {
                         onShowBookmarks: {
                             model.showBookmarks()
                         },
+                        onShowMistakes: {
+                            model.showMistakes()
+                        },
                         onStartBookmarksQuiz: {
                             model.startBookmarksQuiz()
                         }
@@ -200,6 +204,16 @@ struct StartView: View {
                         },
                         onStartQuiz: {
                             model.startBookmarksQuiz()
+                        }
+                    )
+                case .mistakes:
+                    MistakesListView(
+                        statsManager: model.statsManager,
+                        loadQuestions: {
+                            try await model.loadAllQuestions()
+                        },
+                        onStartReview: {
+                            model.startReview(scope: .all)
                         }
                     )
                 case .bankCompletion(let totalQuestions):
