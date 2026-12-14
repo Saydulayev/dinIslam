@@ -31,6 +31,11 @@ enum SyncMerger {
         merged.achievements = mergeAchievements(local: local.achievements, remote: remote.achievements)
         merged.questionPool = mergeQuestionPool(local: local.questionPool, remote: remote.questionPool)
         merged.bookmarks = mergeBookmarks(local: local.bookmarks, remote: remote.bookmarks)
+        // Поля более новой версии приложения переносятся как есть
+        let mergedEpochs = Dictionary(uniqueKeysWithValues: SyncSection.allCases.map { ($0, merged.epoch(of: $0)) })
+        merged.unknownFields = remote.unknownFields.keepingSections { section in
+            mergedEpochs[section] == remote.epoch(of: section)
+        }
         return merged
     }
 

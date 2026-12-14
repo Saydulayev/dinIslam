@@ -42,6 +42,20 @@ enum AvatarImageProcessor {
         return output as Data
     }
 
+    /// Уменьшенное изображение для показа: файл фото приходит и из iCloud, а полноразмерное
+    /// декодирование огромного изображения могло бы исчерпать память
+    nonisolated static func thumbnail(atFileURL url: URL, maxPixelSize: Int) -> CGImage? {
+        let sourceOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions as CFDictionary) else { return nil }
+        let thumbnailOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+    }
+
     /// Отпечаток содержимого файла: по нему синхронизация понимает, изменилось ли фото.
     static func fingerprint(of data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

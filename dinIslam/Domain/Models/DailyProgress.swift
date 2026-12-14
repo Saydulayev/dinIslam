@@ -87,15 +87,19 @@ struct DailyProgress: Codable, Equatable {
 // MARK: - Sync
 extension DailyProgress {
     /// Слияние с другим устройством: серия и заморозки — с устройства, где занимались позже
-    /// (в тот же день — бо́льшая серия), рекорд и день выполнения цели — наибольшие
+    /// (в тот же день — бо́льшая серия, затем больше заморозок), рекорд и день выполнения цели — наибольшие.
+    /// При полном равенстве побеждает `rhs` (копия из iCloud): иначе два устройства с равными сериями
+    /// по очереди перезаписывали бы друг друга своими заморозками
     static func merged(_ lhs: DailyProgress, _ rhs: DailyProgress) -> DailyProgress {
         let lhsDay = lhs.lastActiveDay ?? .distantPast
         let rhsDay = rhs.lastActiveDay ?? .distantPast
         var result: DailyProgress
         if lhsDay != rhsDay {
             result = lhsDay > rhsDay ? lhs : rhs
+        } else if lhs.currentStreak != rhs.currentStreak {
+            result = lhs.currentStreak > rhs.currentStreak ? lhs : rhs
         } else {
-            result = lhs.currentStreak >= rhs.currentStreak ? lhs : rhs
+            result = lhs.streakFreezes > rhs.streakFreezes ? lhs : rhs
         }
         result.longestStreak = max(lhs.longestStreak, rhs.longestStreak, result.currentStreak)
         result.lastDailyGoalDay = [lhs.lastDailyGoalDay, rhs.lastDailyGoalDay].compactMap { $0 }.max()

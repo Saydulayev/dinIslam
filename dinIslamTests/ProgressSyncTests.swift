@@ -135,6 +135,90 @@ final class SyncMergerTests: XCTestCase {
         XCTAssertEqual(try SyncSnapshot.decoded(from: snapshot.encoded()), snapshot)
     }
 
+    func testUnknownFields_fromNewerVersion_surviveMergeAndEncoding() throws {
+        var remoteSnapshot = SyncSnapshot()
+        remoteSnapshot.questionPool.usedIds = ["q1"]
+        let remote = try SyncSnapshot.decoded(from: withFutureFields(remoteSnapshot))
+        var local = SyncSnapshot()
+        local.questionPool.usedIds = ["q2"]
+
+        let merged = SyncMerger.merge(local: local, remote: remote, reviewBase: [:], deviceId: "me")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: merged.encoded()) as? [String: Any])
+
+        XCTAssertEqual(saved["futureSection"] as? [String: [Int]], ["items": [1, 2, 3]])
+        XCTAssertEqual((saved["stats"] as? [String: Any])?["futureCounter"] as? Int, 7)
+        XCTAssertEqual(merged.questionPool.usedIds, ["q1", "q2"])
+        XCTAssertEqual(try SyncSnapshot.decoded(from: merged.encoded()), merged)
+    }
+
+    func testUnknownFields_ofSectionResetOnThisDevice_areDropped() throws {
+        let remote = try SyncSnapshot.decoded(from: withFutureFields(SyncSnapshot()))
+        var local = SyncSnapshot()
+        local.stats.epoch = SyncEpoch(id: "reset", date: day)
+
+        let merged = SyncMerger.merge(local: local, remote: remote, reviewBase: [:], deviceId: "me")
+
+        XCTAssertNil(merged.unknownFields.sections[.stats])
+        XCTAssertNotNil(merged.unknownFields.topLevel["futureSection"])
+    }
+
+    func testKnownKeys_matchEncodedSnapshot() throws {
+        var snapshot = SyncSnapshot()
+        snapshot.stats.lastQuiz = LastQuiz(date: day, percentage: 50)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: snapshot.encoded()) as? [String: Any])
+
+        XCTAssertEqual(Set(object.keys), SyncSnapshot.knownKeys)
+        for section in SyncSection.allCases {
+            let sectionObject = try XCTUnwrap(object[section.rawValue] as? [String: Any])
+            XCTAssertEqual(Set(sectionObject.keys), SyncSnapshot.knownSectionKeys[section], section.rawValue)
+        }
+        XCTAssertTrue(try SyncSnapshot.decoded(from: snapshot.encoded()).unknownFields.isEmpty)
+    }
+
+    func testHugeCounters_inCorruptedRecord_areClamped_insteadOfOverflowing() throws {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: SyncSnapshot().encoded()) as? [String: Any])
+        var stats = try XCTUnwrap(object["stats"] as? [String: Any])
+        stats["devices"] = [
+            "a": ["seq": Int.max, "counters": ["correctAnswers": Int.max, "incorrectAnswers": -5]],
+            "b": ["seq": 1, "counters": ["correctAnswers": Int.max]]
+        ]
+        object["stats"] = stats
+
+        let decoded = try SyncSnapshot.decoded(from: JSONSerialization.data(withJSONObject: object))
+        let total: StatsCounters = decoded.stats.devices.total()
+
+        XCTAssertEqual(total.correctAnswers, 2 * SyncLimits.maxCounter)
+        XCTAssertEqual(decoded.stats.devices["a"]?.counters.incorrectAnswers, 0)
+        XCTAssertEqual(decoded.stats.devices["a"]?.seq, SyncLimits.maxCounter)
+    }
+
+    func testDailyProgress_equalStreaks_moreFreezesWin_thenICloudCopy() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func dayOffset(_ offset: Int) -> Date { day.addingTimeInterval(Double(offset) * 86_400) }
+        // Неделя подряд даёт заморозку, пропуск дня её списывает: серия 8 и день те же, заморозок нет
+        var fewFreezes = DailyProgress()
+        for offset in [0, 1, 2, 3, 4, 5, 6, 8] { fewFreezes.registerActivity(at: dayOffset(offset), calendar: calendar) }
+        // Восемь дней подряд: серия 8, заморозка за неделю в запасе
+        var moreFreezes = DailyProgress()
+        for offset in 1...8 { moreFreezes.registerActivity(at: dayOffset(offset), calendar: calendar) }
+        XCTAssertEqual(fewFreezes.streak(at: dayOffset(8), calendar: calendar), moreFreezes.streak(at: dayOffset(8), calendar: calendar))
+        XCTAssertGreaterThan(moreFreezes.streakFreezes, fewFreezes.streakFreezes)
+
+        XCTAssertEqual(DailyProgress.merged(fewFreezes, moreFreezes).streakFreezes, moreFreezes.streakFreezes)
+        XCTAssertEqual(DailyProgress.merged(moreFreezes, fewFreezes).streakFreezes, moreFreezes.streakFreezes)
+    }
+
+    /// Снимок, в который более новая версия приложения добавила свои поля
+    private func withFutureFields(_ snapshot: SyncSnapshot) throws -> Data {
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: snapshot.encoded()) as? [String: Any])
+        object["futureSection"] = ["items": [1, 2, 3]]
+        var stats = try XCTUnwrap(object["stats"] as? [String: Any])
+        stats["futureCounter"] = 7
+        object["stats"] = stats
+        return try JSONSerialization.data(withJSONObject: object)
+    }
+
     private func item(_ stage: Int) -> ReviewItem {
         ReviewItem(stage: stage, dueDate: day.addingTimeInterval(Double(stage) * 86_400))
     }

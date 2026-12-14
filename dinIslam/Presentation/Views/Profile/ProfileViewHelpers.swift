@@ -85,11 +85,12 @@ enum ProfileViewHelpers {
     }
 
     #if os(iOS)
-    /// Чтение и декодирование файла уходит с главного потока
+    /// Чтение и декодирование файла уходит с главного потока; изображение уменьшается
+    /// до размера, достаточного для показа (фото могло прийти из iCloud любого размера)
     static func loadAvatarImage(from url: URL?) async -> Image? {
         guard let url else { return nil }
         let uiImage = await Task.detached(priority: .userInitiated) {
-            UIImage(contentsOfFile: url.path)?.preparingForDisplay()
+            AvatarImageProcessor.thumbnail(atFileURL: url, maxPixelSize: 1024).map { UIImage(cgImage: $0) }
         }.value
         return uiImage.map { Image(uiImage: $0) }
     }

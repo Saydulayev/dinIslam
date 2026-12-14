@@ -2,8 +2,8 @@
 //  WidgetUpdater.swift
 //  dinIslam
 //
-//  Передаёт виджету серию дней и сроки повторения: при запуске, после изменения данных,
-//  при уходе в фон (данные могли прийти из iCloud) и при смене языка.
+//  Передаёт виджету серию дней и сроки повторения: при запуске, после изменения данных
+//  на устройстве и данных из iCloud, при уходе в фон и при смене языка.
 //
 
 import Foundation
@@ -14,6 +14,7 @@ final class WidgetUpdater {
     private let settingsManager: SettingsManager
     private let store: WidgetSnapshotStore
     private var dataChangeTask: Task<Void, Never>?
+    private var syncApplyTask: Task<Void, Never>?
 
     init(
         statsManager: StatsManager,
@@ -29,10 +30,16 @@ final class WidgetUpdater {
                 self?.update()
             }
         }
+        syncApplyTask = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: .syncedDataDidApply) {
+                self?.update()
+            }
+        }
     }
 
     deinit {
         dataChangeTask?.cancel()
+        syncApplyTask?.cancel()
     }
 
     func update() {
