@@ -544,3 +544,13 @@
 "bookmarks.emptyHint" = "Отмечайте вопросы звёздочкой ☆ во время викторины, чтобы вернуться к ним позже.";
 "bookmarks.empty" = "Сохранённых вопросов нет. Отметьте вопрос звёздочкой ☆ во время викторины.";
 "bookmarks.loadError" = "Не удалось загрузить вопросы";
+
+// MARK: - Answer Review
+"answerReview.open" = "Разбор ответов";
+"answerReview.title" = "Разбор ответов";
+"answerReview.filter.all" = "Все";
+"answerReview.filter.mistakes" = "Ошибки";
+"answerReview.yourAnswer" = "Ваш ответ";
+"answerReview.correctAnswer" = "Правильный ответ";
+"answerReview.correct" = "Верно";
+"answerReview.incorrect" = "Неверно";

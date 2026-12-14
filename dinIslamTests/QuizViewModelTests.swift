@@ -83,6 +83,33 @@ final class QuizViewModelTests: XCTestCase {
         XCTAssertEqual(sut.state, .idle)
     }
 
+    /// Разбор ответов: вопросы в порядке сессии, выбранный и правильный ответ — тексты
+    @MainActor
+    func testReport_containsAnswerReview_inSessionOrder() async {
+        await sut.startQuiz(language: "ru", kind: .standard)
+        sut.selectAnswer(at: 0)
+        sut.nextQuestion()
+        sut.selectAnswer(at: 1)
+        sut.nextQuestion()
+
+        let review = sut.lastSessionReport?.answerReview ?? []
+        XCTAssertEqual(review.map(\.id), ["q1", "q2"])
+        XCTAssertEqual(review.map(\.isCorrect), [true, false])
+        XCTAssertEqual(review.last?.selectedAnswer, "Нет")
+        XCTAssertEqual(review.last?.correctAnswer, "Да")
+    }
+
+    /// При досрочном завершении в разборе только отвеченные вопросы
+    @MainActor
+    func testReport_afterFinishingEarly_reviewsAnsweredQuestionsOnly() async {
+        await sut.startQuiz(language: "ru", kind: .standard)
+        sut.selectAnswer(at: 1)
+
+        sut.forceFinishQuiz()
+
+        XCTAssertEqual(sut.lastSessionReport?.answerReview.map(\.id), ["q1"])
+    }
+
     @MainActor
     private func answerAll() {
         while true {

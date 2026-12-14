@@ -41,6 +41,8 @@ class QuizViewModel {
     
     private var startTime: Date?
     private var questionResults: [String: Bool] = [:] // ID вопроса -> правильный ли ответ
+    /// ID вопроса → индекс выбранного ответа (в порядке, в котором ответы были показаны)
+    private var selectedAnswers: [String: Int] = [:]
     private var nextQuestionTask: Task<Void, Never>?
 
     // MARK: - Computed Properties
@@ -227,6 +229,7 @@ class QuizViewModel {
         if let currentQuestion = currentQuestion {
             let isCorrect = index == currentQuestion.correctIndex
             questionResults[currentQuestion.id] = isCorrect
+            selectedAnswers[currentQuestion.id] = index
             
             if isCorrect {
                 correctAnswers += 1
@@ -327,7 +330,8 @@ class QuizViewModel {
                 mistakeIds: outcomes.filter { !$0.isCorrect }.map(\.questionId),
                 dayStreak: statisticsRecorder.dayStreak,
                 review: nil,
-                isDailyGoalCompleted: isDailyGoalCompleted
+                isDailyGoalCompleted: isDailyGoalCompleted,
+                answerReview: answerReview(for: sessionQuestions)
             )
             
             // Достижения за результат сессии (идеальный, быстрый) — только за пройденную до конца викторину
@@ -362,9 +366,28 @@ class QuizViewModel {
         }
     }
     
+    /// Разбор: отвеченные вопросы в порядке сессии с выбранным и правильным ответом
+    private func answerReview(for questions: [Question]) -> [AnsweredQuestion] {
+        questions.compactMap { question in
+            guard let selected = selectedAnswers[question.id],
+                  question.answers.indices.contains(selected),
+                  question.answers.indices.contains(question.correctIndex) else {
+                return nil
+            }
+            return AnsweredQuestion(
+                id: question.id,
+                text: question.text,
+                selectedAnswer: question.answers[selected].text,
+                correctAnswer: question.answers[question.correctIndex].text,
+                isCorrect: selected == question.correctIndex
+            )
+        }
+    }
+    
     private func resetSessionTracking() {
         lastSessionReport = nil
         questionResults.removeAll()
+        selectedAnswers.removeAll()
         nextQuestionTask?.cancel()
     }
     
@@ -382,6 +405,7 @@ class QuizViewModel {
         lastSessionReport = nil
         sessionKind = .standard
         questionResults.removeAll()
+        selectedAnswers.removeAll()
         nextQuestionTask?.cancel()
         nextQuestionTask = nil
     }
@@ -470,7 +494,8 @@ class QuizViewModel {
             topicResults: SessionReport.topicResults(for: outcomes),
             mistakeIds: outcomes.filter { !$0.isCorrect }.map(\.questionId),
             dayStreak: statisticsRecorder.dayStreak,
-            review: reviewSummary
+            review: reviewSummary,
+            answerReview: answerReview(for: questions)
         )
         
         state = .completed(.mistakesFinished)
