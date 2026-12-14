@@ -13,6 +13,7 @@ import XCTest
 
 // MARK: - Слияние
 
+@MainActor
 final class SyncMergerTests: XCTestCase {
 
     private let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
