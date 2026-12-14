@@ -142,6 +142,33 @@ final class QuestionValidatorTests: XCTestCase {
         XCTAssertEqual(valid.first?.text, "Q1?")
     }
 
+    // MARK: - Limits
+
+    func testIsValid_tooManyAnswers_returnsFalse() {
+        let answers = (0...QuestionValidator.Limits.maxAnswers).map { "A\($0)" }
+        XCTAssertFalse(sut.isValid(makeQuestion(id: "q1", text: "Q?", answers: answers, correctIndex: 0)))
+        XCTAssertTrue(sut.isValid(makeQuestion(id: "q1", text: "Q?", answers: Array(answers.dropLast()), correctIndex: 0)))
+    }
+
+    func testIsValid_tooLongText_returnsFalse() {
+        let longQuestion = String(repeating: "я", count: QuestionValidator.Limits.maxQuestionLength + 1)
+        let longAnswer = String(repeating: "я", count: QuestionValidator.Limits.maxAnswerLength + 1)
+        XCTAssertFalse(sut.isValid(makeQuestion(id: "q1", text: longQuestion, answers: ["A", "B"], correctIndex: 0)))
+        XCTAssertFalse(sut.isValid(makeQuestion(id: "q1", text: "Q?", answers: ["A", longAnswer], correctIndex: 0)))
+    }
+
+    func testIsValid_emptyOrTooLongId_returnsFalse() {
+        let longId = String(repeating: "q", count: QuestionValidator.Limits.maxIdLength + 1)
+        XCTAssertFalse(sut.isValid(makeQuestion(id: "", text: "Q?", answers: ["A", "B"], correctIndex: 0)))
+        XCTAssertFalse(sut.isValid(makeQuestion(id: longId, text: "Q?", answers: ["A", "B"], correctIndex: 0)))
+    }
+
+    /// Ответ только из невидимых символов выглядел бы пустой кнопкой
+    func testIsValid_invisibleOnlyAnswer_returnsFalse() {
+        let question = makeQuestion(id: "q1", text: "Q?", answers: ["A", "\u{200B}\u{FEFF}"], correctIndex: 0)
+        XCTAssertFalse(sut.isValid(question))
+    }
+
     // MARK: - Helpers
 
     private func makeQuestion(id: String, text: String, answers: [String], correctIndex: Int) -> Question {

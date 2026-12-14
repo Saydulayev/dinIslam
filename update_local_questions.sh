@@ -5,7 +5,8 @@
 #
 # Файлы скачиваются во временную папку и заменяют встроенные, только если:
 #   - загрузка прошла без ошибки HTTP (страница «404: Not Found» не попадёт в приложение);
-#   - scripts/check_questions.py не нашёл ошибок (с --previous: id вопросов не сменились).
+#   - scripts/check_questions.py не нашёл ошибок (с --previous: id вопросов не сменились);
+#   - подписи верны, если в приложении задан ключ (scripts/sign_questions.sh).
 # Иначе встроенные файлы остаются как были. Тексты вопросов скрипт не меняет.
 
 set -euo pipefail
@@ -27,6 +28,21 @@ for filename in "${FILES[@]}"; do
         exit 1
     fi
 done
+
+# Если в приложении задан ключ подписи — подписи тоже должны быть верными (scripts/sign_questions.sh)
+if grep -q 'static let publicKeyBase64: String? = "' dinIslam/Domain/Security/QuestionsSignature.swift; then
+    echo "🔏 Проверяем подписи..."
+    for filename in "${FILES[@]}"; do
+        if ! curl -fsSL --max-time 60 --max-filesize 10000 -o "${TMP_DIR}/${filename}.sig" "${GITHUB_BASE_URL}/${filename}.sig"; then
+            echo "❌ Нет подписи ${filename}.sig — встроенные файлы не изменены"
+            exit 1
+        fi
+    done
+    if ! scripts/sign_questions.sh verify "${TMP_DIR}/${FILES[0]}" "${TMP_DIR}/${FILES[1]}"; then
+        echo "❌ Подпись неверна — встроенные файлы не изменены"
+        exit 1
+    fi
+fi
 
 echo "🔍 Проверяем загруженные файлы..."
 for filename in "${FILES[@]}"; do

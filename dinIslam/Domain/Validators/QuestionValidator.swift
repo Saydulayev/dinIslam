@@ -17,6 +17,9 @@ enum ValidationError: Error, LocalizedError {
     case emptyAnswerText(questionId: String, answerIndex: Int)
     case negativeCorrectIndex(questionId: String, index: Int)
     case duplicateAnswerId(questionId: String, answerId: String)
+    case invalidId(questionId: String)
+    case tooManyAnswers(questionId: String, count: Int)
+    case textTooLong(questionId: String, length: Int)
     
     var errorDescription: String? {
         switch self {
@@ -34,6 +37,12 @@ enum ValidationError: Error, LocalizedError {
             return "Question '\(questionId)': correctIndex is negative (\(index))"
         case .duplicateAnswerId(let questionId, let answerId):
             return "Question '\(questionId)': duplicate answer ID '\(answerId)'"
+        case .invalidId(let questionId):
+            return "Question ID '\(questionId.prefix(QuestionValidator.Limits.maxIdLength))' is empty or too long"
+        case .tooManyAnswers(let questionId, let count):
+            return "Question '\(questionId)': too many answers (\(count), at most \(QuestionValidator.Limits.maxAnswers))"
+        case .textTooLong(let questionId, let length):
+            return "Question '\(questionId)': text is too long (\(length) characters)"
         }
     }
 }
@@ -46,6 +55,25 @@ protocol QuestionValidating {
 
 // MARK: - Question Validator Implementation
 class QuestionValidator: QuestionValidating {
+    /// Пределы структуры вопроса. Банк скачивается из сети, и испорченный файл (ошибка при загрузке
+    /// или чужая правка) не должен давать тысячи кнопок, мегабайтные тексты на экране и в iCloud-снимке.
+    /// Сейчас в банке: до 8 ответов, вопрос до 411 символов, ответ до 150, id до 4 символов
+    enum Limits {
+        static let maxIdLength = 64
+        static let maxAnswers = 12
+        static let maxQuestionLength = 3000
+        static let maxAnswerLength = 1000
+    }
+
+    /// Пробелы, переводы строк, управляющие и невидимые символы (U+200B, U+FEFF и т. п.):
+    /// ответ только из них на экране выглядел бы пустой кнопкой
+    static let invisibleCharacters: CharacterSet = CharacterSet.whitespacesAndNewlines
+        .union(.controlCharacters)
+        .union(CharacterSet(charactersIn: "\u{200B}\u{200C}\u{200D}\u{2060}\u{FEFF}"))
+
+    static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: invisibleCharacters).isEmpty
+    }
     
     /// Validates an array of questions
     /// - Parameter questions: Array of questions to validate
@@ -107,6 +135,12 @@ class QuestionValidator: QuestionValidating {
     // MARK: - Private Methods
     
     private func validateSingleQuestion(_ question: Question) throws {
+        // 0. id: по нему хранится прогресс и закладки (и в iCloud)
+        guard !Self.isBlank(question.id), question.id.count <= Limits.maxIdLength else {
+            AppLogger.error("Validation failed: question ID is empty or too long", category: AppLogger.data)
+            throw ValidationError.invalidId(questionId: question.id)
+        }
+        
         // 1. Validate correctIndex is non-negative
         guard question.correctIndex >= 0 else {
             AppLogger.error(
@@ -133,7 +167,7 @@ class QuestionValidator: QuestionValidating {
         }
         
         // 3. Validate question text is not empty
-        guard !question.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard !Self.isBlank(question.text) else {
             AppLogger.error(
                 "Validation failed: Question '\(question.id)' has empty text",
                 category: AppLogger.data
@@ -153,9 +187,26 @@ class QuestionValidator: QuestionValidating {
             )
         }
         
+        // 4a. Upper limits (see Limits)
+        guard question.answers.count <= Limits.maxAnswers else {
+            AppLogger.error(
+                "Validation failed: Question '\(question.id)' has \(question.answers.count) answers",
+                category: AppLogger.data
+            )
+            throw ValidationError.tooManyAnswers(questionId: question.id, count: question.answers.count)
+        }
+        let longestAnswer = question.answers.map(\.text.count).max() ?? 0
+        guard question.text.count <= Limits.maxQuestionLength, longestAnswer <= Limits.maxAnswerLength else {
+            AppLogger.error("Validation failed: Question '\(question.id)' has too long text", category: AppLogger.data)
+            throw ValidationError.textTooLong(
+                questionId: question.id,
+                length: max(question.text.count, longestAnswer)
+            )
+        }
+        
         // 5. Validate all answers have non-empty text
         for (index, answer) in question.answers.enumerated() {
-            guard !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            guard !Self.isBlank(answer.text) else {
                 AppLogger.error(
                     "Validation failed: Question '\(question.id)' has empty answer text at index \(index)",
                     category: AppLogger.data
