@@ -1,90 +1,62 @@
 #!/bin/bash
 
-# Скрипт для автоматического обновления локальных файлов вопросов с GitHub
+# Обновление встроенных в приложение файлов вопросов из репозитория dinIslam-questions.
 # Использование: ./update_local_questions.sh
+#
+# Файлы скачиваются во временную папку и заменяют встроенные, только если:
+#   - загрузка прошла без ошибки HTTP (страница «404: Not Found» не попадёт в приложение);
+#   - scripts/check_questions.py не нашёл ошибок (с --previous: id вопросов не сменились).
+# Иначе встроенные файлы остаются как были. Тексты вопросов скрипт не меняет.
 
-set -e
+set -euo pipefail
 
-echo "🔄 Начинаем обновление локальных файлов вопросов..."
+cd "$(dirname "$0")"
 
-# Конфигурация
 GITHUB_BASE_URL="https://raw.githubusercontent.com/Saydulayev/dinIslam-questions/main"
 LOCAL_RESOURCES_DIR="dinIslam/Resources"
-BACKUP_DIR="backup_$(date +%Y%m%d_%H%M%S)"
+CHECKER="scripts/check_questions.py"
+FILES=("questions.json" "questions_en.json")
 
-# Создаем директорию для резервных копий
-mkdir -p "$BACKUP_DIR"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "📁 Создана резервная копия в: $BACKUP_DIR"
-
-# Функция для загрузки и обновления файла
-update_questions_file() {
-    local filename=$1
-    local github_url="${GITHUB_BASE_URL}/${filename}"
-    local local_path="${LOCAL_RESOURCES_DIR}/${filename}"
-    
-    echo "📥 Загружаем ${filename} с GitHub..."
-    
-    # Создаем резервную копию
-    if [ -f "$local_path" ]; then
-        cp "$local_path" "${BACKUP_DIR}/${filename}"
-        echo "💾 Резервная копия создана: ${BACKUP_DIR}/${filename}"
+echo "📥 Загружаем вопросы с GitHub..."
+for filename in "${FILES[@]}"; do
+    if ! curl -fsSL --max-time 60 --max-filesize 20000000 -o "${TMP_DIR}/${filename}" "${GITHUB_BASE_URL}/${filename}"; then
+        echo "❌ Не удалось загрузить ${filename} — встроенные файлы не изменены"
+        exit 1
     fi
-    
-    # Загружаем новую версию
-    if curl -s -o "$local_path" "$github_url"; then
-        echo "✅ ${filename} успешно обновлен"
-        
-        # Проверяем количество вопросов
-        local question_count=$(grep -c '"id":' "$local_path")
-        echo "📊 Количество вопросов в ${filename}: ${question_count}"
-        
-        return 0
+done
+
+echo "🔍 Проверяем загруженные файлы..."
+for filename in "${FILES[@]}"; do
+    previous="${LOCAL_RESOURCES_DIR}/${filename}"
+    # Без пустого массива: в bash 3.2 (macOS) "${args[@]}" при set -u — ошибка
+    if [ -f "$previous" ]; then
+        check_command=(python3 "$CHECKER" --previous "$previous" "${TMP_DIR}/${filename}")
     else
-        echo "❌ Ошибка при загрузке ${filename}"
-        
-        # Восстанавливаем резервную копию
-        if [ -f "${BACKUP_DIR}/${filename}" ]; then
-            cp "${BACKUP_DIR}/${filename}" "$local_path"
-            echo "🔄 Восстановлена резервная копия ${filename}"
-        fi
-        
-        return 1
+        check_command=(python3 "$CHECKER" "${TMP_DIR}/${filename}")
     fi
-}
+    if ! "${check_command[@]}"; then
+        echo "❌ ${filename}: проверка нашла ошибки — встроенные файлы не изменены"
+        exit 1
+    fi
+done
 
-# Обновляем файлы
-echo "🚀 Обновляем файлы вопросов..."
-
-success_count=0
-total_files=2
-
-if update_questions_file "questions.json"; then
-    ((success_count++))
+# Оба языка вместе: id и правильные ответы должны совпадать между файлами
+if ! python3 "$CHECKER" "${TMP_DIR}/${FILES[0]}" "${TMP_DIR}/${FILES[1]}"; then
+    echo "❌ Файлы языков не согласованы — встроенные файлы не изменены"
+    exit 1
 fi
 
-if update_questions_file "questions_en.json"; then
-    ((success_count++))
-fi
+for filename in "${FILES[@]}"; do
+    target="${LOCAL_RESOURCES_DIR}/${filename}"
+    if [ -f "$target" ] && cmp -s "${TMP_DIR}/${filename}" "$target"; then
+        echo "✅ ${filename} уже актуален"
+    else
+        mv "${TMP_DIR}/${filename}" "$target"
+        echo "✅ ${filename} обновлён"
+    fi
+done
 
-echo ""
-echo "📊 Результат обновления:"
-echo "   Успешно обновлено: ${success_count}/${total_files} файлов"
-
-if [ $success_count -eq $total_files ]; then
-    echo "🎉 Все файлы успешно обновлены!"
-    echo "🗑️ Резервные копии можно удалить: rm -rf $BACKUP_DIR"
-else
-    echo "⚠️ Некоторые файлы не удалось обновить"
-    echo "💾 Резервные копии сохранены в: $BACKUP_DIR"
-fi
-
-echo ""
-echo "🔍 Проверка синхронизации:"
-echo "📁 Локальные файлы:"
-ls -la "${LOCAL_RESOURCES_DIR}/questions*.json"
-
-echo ""
-echo "🌐 GitHub файлы:"
-echo "   questions.json: ${GITHUB_BASE_URL}/questions.json"
-echo "   questions_en.json: ${GITHUB_BASE_URL}/questions_en.json"
+echo "🎉 Готово. Проверьте изменения: git diff --stat ${LOCAL_RESOURCES_DIR}"
