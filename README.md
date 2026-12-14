@@ -41,8 +41,7 @@
 │   └── Resources/
 ├── dinIslamTests/
 ├── docs/
-├── update_local_questions.sh
-└── update_questions_build_phase.sh
+└── update_local_questions.sh
 ```
 
 ## Быстрый старт
@@ -116,15 +115,13 @@ xcodebuild test \
 
 ## Обновление локальных вопросов
 
-Ручное обновление:
-
 ```bash
 ./update_local_questions.sh
 ```
 
-Автообновление в процессе сборки:
+Скрипт скачивает файлы во временную папку и заменяет встроенные, только если загрузка прошла без ошибки HTTP и `scripts/check_questions.py` не нашёл ошибок (id вопросов не сменились, языки согласованы). Иначе встроенные файлы не меняются.
 
-- используйте `update_questions_build_phase.sh` в `Build Phases` проекта.
+Автообновления при сборке нет намеренно: непроверенный файл из сети не должен попадать в сборку для App Store.
 
 ## Документация и privacy pages
 
