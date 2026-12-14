@@ -554,3 +554,13 @@
 "answerReview.correctAnswer" = "Правильный ответ";
 "answerReview.correct" = "Верно";
 "answerReview.incorrect" = "Неверно";
+
+// MARK: - Mistakes List
+"mistakes.title" = "Мои ошибки";
+"mistakes.showList" = "Список ошибок";
+"mistakes.emptyTitle" = "Ошибок нет";
+"mistakes.emptyHint" = "Вопросы, на которые вы ответили неверно, появятся здесь и вернутся на повторение.";
+"mistakes.stage" = "Этап %d из %d";
+"mistakes.count" = "%d вопрос";
+"mistakes.count_2" = "%d вопроса";
+"mistakes.count_5" = "%d вопросов";

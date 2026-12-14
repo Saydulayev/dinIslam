@@ -10,6 +10,7 @@ import SwiftUI
 struct ProfileWrongQuestionsSectionView: View {
     @Bindable var statsManager: StatsManager
     let onStartMistakesReview: () -> Void
+    let onShowMistakes: () -> Void
     
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
@@ -52,6 +53,8 @@ struct ProfileWrongQuestionsSectionView: View {
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                
+                MinimalButton(icon: "list.bullet", title: "mistakes.showList".localized, action: onShowMistakes)
                 
                 MinimalButton(
                     icon: "exclamationmark.triangle",

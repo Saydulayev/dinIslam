@@ -19,6 +19,7 @@ protocol StartNavigationCoordinating: AnyObject {
     func showExamHistory()
     func showTopics()
     func showBookmarks()
+    func showMistakes()
     func resetNavigation()
     func finishExamSession()
     func showBankCompletion(totalQuestions: Int)

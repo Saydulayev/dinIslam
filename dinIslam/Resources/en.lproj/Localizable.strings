@@ -544,3 +544,12 @@
 "answerReview.correctAnswer" = "Correct answer";
 "answerReview.correct" = "Correct";
 "answerReview.incorrect" = "Incorrect";
+
+// MARK: - Mistakes List
+"mistakes.title" = "My mistakes";
+"mistakes.showList" = "Show list";
+"mistakes.emptyTitle" = "No mistakes";
+"mistakes.emptyHint" = "Questions you answered incorrectly will appear here and come back for review.";
+"mistakes.stage" = "Stage %d of %d";
+"mistakes.count" = "%d question";
+"mistakes.count_other" = "%d questions";

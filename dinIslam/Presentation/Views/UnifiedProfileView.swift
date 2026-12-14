@@ -19,6 +19,7 @@ struct UnifiedProfileView: View {
     let onShowExamHistory: () -> Void
     let onStartTopicQuiz: (QuestionCategory) -> Void
     let onShowBookmarks: () -> Void
+    let onShowMistakes: () -> Void
     let onStartBookmarksQuiz: () -> Void
     
     @State private var avatarPickerItem: PhotosPickerItem?
@@ -42,6 +43,7 @@ struct UnifiedProfileView: View {
         onShowExamHistory: @escaping () -> Void,
         onStartTopicQuiz: @escaping (QuestionCategory) -> Void,
         onShowBookmarks: @escaping () -> Void,
+        onShowMistakes: @escaping () -> Void,
         onStartBookmarksQuiz: @escaping () -> Void
     ) {
         self._statsManager = Bindable(statsManager)
@@ -50,6 +52,7 @@ struct UnifiedProfileView: View {
         self.onShowExamHistory = onShowExamHistory
         self.onStartTopicQuiz = onStartTopicQuiz
         self.onShowBookmarks = onShowBookmarks
+        self.onShowMistakes = onShowMistakes
         self.onStartBookmarksQuiz = onStartBookmarksQuiz
     }
     
@@ -89,7 +92,8 @@ struct UnifiedProfileView: View {
                     if !statsManager.stats.wrongQuestionIds.isEmpty {
                         ProfileWrongQuestionsSectionView(
                             statsManager: statsManager,
-                            onStartMistakesReview: onStartMistakesReview
+                            onStartMistakesReview: onStartMistakesReview,
+                            onShowMistakes: onShowMistakes
                         )
                     }
                     
@@ -213,6 +217,7 @@ struct UnifiedProfileView: View {
             onShowExamHistory: {},
             onStartTopicQuiz: { _ in },
             onShowBookmarks: {},
+            onShowMistakes: {},
             onStartBookmarksQuiz: {}
         )
     }
