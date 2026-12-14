@@ -240,6 +240,10 @@ struct ExamStatCard: View {
         .frame(maxWidth: .infinity)
         .padding(DesignTokens.Spacing.lg)
         .glowBorder()
+        // VoiceOver: одна карточка — один элемент, «Правильно, 15», без значка
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(value)
     }
 }
 
@@ -259,6 +263,15 @@ struct ExamBreakdownView: View {
                     value: "\(result.totalQuestions)",
                     color: DesignTokens.Colors.textPrimary
                 )
+                
+                // Экзамен завершён досрочно: недошедшие вопросы входят в процент, поэтому показываем их
+                if result.unansweredQuestions > 0 {
+                    ExamBreakdownRow(
+                        title: "exam.result.notReached".localized,
+                        value: "\(result.unansweredQuestions)",
+                        color: DesignTokens.Colors.textSecondary
+                    )
+                }
                 
                 ExamBreakdownRow(
                     title: "exam.result.passingScore".localized,

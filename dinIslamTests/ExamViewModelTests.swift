@@ -268,6 +268,48 @@ final class ExamViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.progress, 1)
     }
 
+    /// При возврате к пропущенному полоса не уменьшается
+    func testProgress_doesNotGoBack_whenReturningToSkipped() async {
+        await viewModel.startExam(configuration: makeConfiguration(), language: "ru")
+        viewModel.skipQuestion()
+        viewModel.skipQuestion()
+        XCTAssertEqual(viewModel.progress, 1)
+
+        viewModel.returnToSkipped()
+
+        XCTAssertEqual(viewModel.progress, 1)
+    }
+
+    /// Второе касание ответа не заменяет первый ответ
+    func testSelectAnswer_twice_keepsFirstAnswer() async {
+        viewModel.advancesAutomatically = false
+        await viewModel.startExam(configuration: makeConfiguration(), language: "ru")
+
+        viewModel.selectAnswer(at: 0)
+        viewModel.selectAnswer(at: 1)
+
+        XCTAssertEqual(viewModel.answers["q1"]?.selectedAnswerIndex, 0)
+    }
+
+    /// Ушли из приложения — пауза; ответ уже дан — пауза на следующем вопросе, его время в фоне не идёт
+    func testLeavingApp_pausesCurrentOrNextQuestion() async {
+        viewModel.advancesAutomatically = false
+        await viewModel.startExam(configuration: makeConfiguration(), language: "ru")
+
+        viewModel.setAppActive(false)
+        XCTAssertEqual(viewModel.state, .active(.paused))
+
+        viewModel.setAppActive(true)
+        viewModel.resumeExam()
+        viewModel.selectAnswer(at: 0)
+        viewModel.setAppActive(false)
+        XCTAssertEqual(viewModel.state, .active(.playing), "Ответ дан — паузы нет")
+
+        viewModel.continueToNextQuestion()
+        XCTAssertEqual(viewModel.currentQuestionIndex, 1)
+        XCTAssertEqual(viewModel.state, .active(.paused))
+    }
+
     // MARK: - Return to skipped
 
     func testLastQuestion_withSkipped_offersToReturn() async {

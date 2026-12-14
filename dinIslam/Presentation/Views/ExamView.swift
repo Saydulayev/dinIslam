@@ -13,8 +13,8 @@ struct ExamView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.scenePhase) private var scenePhase
     private static let scrollTopID = "examScrollTop"
-    @State private var showingPauseAlert = false
     @State private var showingStopAlert = false
     @State private var showingResult = false
     
@@ -65,14 +65,6 @@ struct ExamView: View {
                 )
             }
         }
-        .alert("exam.pause.title".localized, isPresented: $showingPauseAlert) {
-            Button("exam.pause.cancel".localized, role: .cancel) { }
-            Button("exam.pause.confirm".localized) {
-                viewModel.pauseExam()
-            }
-        } message: {
-            Text("exam.pause.message".localized)
-        }
         .alert("exam.finish.title".localized, isPresented: $showingStopAlert) {
             Button("exam.finish.cancel".localized, role: .cancel) { }
             Button("exam.finish.confirm".localized, role: .destructive) {
@@ -84,6 +76,16 @@ struct ExamView: View {
         }
         .onAppear {
             viewModel.advancesAutomatically = !voiceOverEnabled
+            // Экран не гаснет во время экзамена: за минуту на длинном вопросе срабатывала автоблокировка,
+            // а время вопроса шло дальше
+            UIApplication.shared.isIdleTimerDisabled = true
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        // Звонок, уведомление, переход в другое приложение — пауза, а не потерянный вопрос
+        .onChange(of: scenePhase) { _, phase in
+            viewModel.setAppActive(phase == .active)
         }
         .onChange(of: voiceOverEnabled) { _, isEnabled in
             // VoiceOver выключили, пока ждали «Далее», — идём дальше сами
@@ -265,10 +267,12 @@ struct ExamView: View {
                     
                     // Pause/Resume button
                     Button(action: {
+                        // Пауза без подтверждения: она ничего не теряет, а пока открыт вопрос «Пауза?»,
+                        // таймер шёл и мог перейти к следующему вопросу
                         if viewModel.state == .active(.paused) {
                             viewModel.resumeExam()
                         } else {
-                            showingPauseAlert = true
+                            viewModel.pauseExam()
                         }
                     }) {
                         actionLabelLayout {
