@@ -1000,6 +1000,7 @@ final class WidgetSnapshotTests: XCTestCase {
 
 // MARK: - Закладки: отметка и снятие, слияние двух устройств, хранение, сброс статистики, чтение снимков без закладок
 
+@MainActor
 final class QuestionBookmarksTests: XCTestCase {
 
     private let day = Date(timeIntervalSinceReferenceDate: 800_000_000)
