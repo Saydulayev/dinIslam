@@ -47,6 +47,16 @@ AGGREGATE_PATTERNS = [re.compile(p, re.IGNORECASE) for p in (
     r"\ball\s+of\s+them\b",
     r"\bnone\s+of\s+(the\s+above|these|them)\b",
     r"^(on\s+)?both\b",
+    r"^вс[её]\s+это\b",
+    r"\bвсе\s+(три|четыре|пять)\s+(вариант|категори|значени|ответ|верси)",
+    r"\bво\s+всех\s+(тр[её]х|четыр[её]х|этих|перечисленн)",
+    r"^все\s+версии\b",
+    r"\bвсех\s+(этих\s+)?категорий\b",
+    r"^all\s+of\s+this\b",
+    r"\ball\s+(three|four|five)\s+(options|categories|meanings|answers|variants|versions)\b",
+    r"\bin\s+all\s+(three|four|five|these)\b",
+    r"^all\s+versions\b",
+    r"\bof\s+all\s+(these\s+)?categories\b",
 )]
 
 

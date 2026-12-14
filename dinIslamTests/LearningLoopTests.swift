@@ -584,9 +584,16 @@ final class QuestionFormatTests: XCTestCase {
             "Всё перечисленное", "Все вышеперечисленное", "Всё выше перечисленное обозначает книгу Аллаха",
             "Всеми перечисленными названиями обозначается Книга Аллаха", "Оба варианта", "На обоих",
             "Ни один из перечисленных", "All of the above", "All of the listed names designate the Book of Allah",
-            "Both", "None of the above"
+            "Both", "None of the above",
+            "Всё это является сунной", "Все три варианта относятся к сунне", "Во всех трёх значениях",
+            "Все версии возможны", "Принимается свидетельство всех категорий", "All of this is sunnah",
+            "All three options are sunnah", "In all three meanings", "All versions are possible",
+            "The testimony of all categories is accepted"
         ]
-        let ordinary = ["Аиша", "Всевышний Аллах", "Все пророки", "Allah", "All prophets", "Bothaina"]
+        let ordinary = [
+            "Аиша", "Всевышний Аллах", "Все пророки", "Allah", "All prophets", "Bothaina",
+            "Все виды охоты дозволены", "All types of hunting are permitted", "Это сунна", "This is sunnah"
+        ]
 
         for text in aggregate {
             XCTAssertTrue(Answer(id: "a", text: text).refersToOtherAnswers, text)
