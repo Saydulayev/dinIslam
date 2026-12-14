@@ -69,8 +69,10 @@ struct AchievementNotificationView: View {
                     .font(.headline)
                     .fontWeight(.semibold)
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 50)
+                    .padding(.vertical, DesignTokens.Spacing.sm)
+                    .frame(minHeight: 50)
                     .background(achievement.color, in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.medium))
             }
             .padding(.horizontal)

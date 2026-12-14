@@ -115,6 +115,7 @@ struct TermsSectionView: View {
                 .font(DesignTokens.Typography.bodyRegular)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineSpacing(4)
+                .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DesignTokens.Spacing.xxl)

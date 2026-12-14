@@ -170,6 +170,8 @@ struct UnifiedProfileView: View {
                 if let data = try? await item.loadTransferable(type: Data.self) {
                     await manager.updateAvatar(with: data)
                 }
+                // Иначе повторный выбор того же фото (например, после удаления) не срабатывал бы
+                avatarPickerItem = nil
             }
         }
     }

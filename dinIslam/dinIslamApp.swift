@@ -5,6 +5,7 @@
 //  Created by Saydulayev on 20.10.25.
 //
 
+import Combine
 import SwiftUI
 
 // MARK: - Environment Keys
@@ -186,10 +187,20 @@ struct dinIslamApp: App {
             .preferredColorScheme(.dark)
             // Напоминания и виджет: данные могли прийти из iCloud без уведомления об изменении — обновляем при уходе в фон
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .background {
+                switch newPhase {
+                case .background:
                     dependencies.notificationManager.scheduleDailyReminder()
                     dependencies.widgetUpdater.update()
+                case .active:
+                    dependencies.notificationManager.appDidBecomeActive()
+                default:
+                    break
                 }
+            }
+            // Смена часового пояса: напоминание — в то же местное время, серия в виджете — по новым дням
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+                dependencies.notificationManager.scheduleDailyReminder()
+                dependencies.widgetUpdater.update()
             }
             // Тексты напоминаний и виджета — на новом языке
             .onChange(of: dependencies.settingsManager.settings.language) { _, _ in
