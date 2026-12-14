@@ -30,6 +30,15 @@ enum MistakesReviewScope: Hashable {
     case questions(Set<String>)
 }
 
+/// Вопрос сессии в разборе ответов: выбранный и правильный ответ — тексты, как их видел пользователь
+struct AnsweredQuestion: Hashable, Identifiable {
+    let id: String
+    let text: String
+    let selectedAnswer: String
+    let correctAnswer: String
+    let isCorrect: Bool
+}
+
 struct ReviewSessionSummary: Hashable {
     /// Вопросы, прошедшие все этапы повторения
     var graduated = 0
@@ -64,6 +73,8 @@ struct SessionReport: Hashable {
     let review: ReviewSessionSummary?
     /// Ежедневная практика пройдена до конца и засчитана. При досрочном завершении — false
     var isDailyGoalCompleted = false
+    /// Отвеченные вопросы в порядке сессии — для разбора ответов
+    var answerReview: [AnsweredQuestion] = []
 
     /// Разбивка по темам имеет смысл, только если у вопросов указаны темы.
     /// В викторине по теме она повторяла бы общий результат

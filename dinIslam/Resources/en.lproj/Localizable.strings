@@ -534,3 +534,13 @@
 "bookmarks.emptyHint" = "Tap the star ☆ during a quiz to save a question and come back to it later.";
 "bookmarks.empty" = "No saved questions. Tap the star ☆ during a quiz to save one.";
 "bookmarks.loadError" = "Couldn't load questions";
+
+// MARK: - Answer Review
+"answerReview.open" = "Review answers";
+"answerReview.title" = "Answer review";
+"answerReview.filter.all" = "All";
+"answerReview.filter.mistakes" = "Mistakes";
+"answerReview.yourAnswer" = "Your answer";
+"answerReview.correctAnswer" = "Correct answer";
+"answerReview.correct" = "Correct";
+"answerReview.incorrect" = "Incorrect";

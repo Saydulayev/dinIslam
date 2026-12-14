@@ -11,6 +11,8 @@ struct SessionReportSections: View {
     let report: SessionReport
     var onRepeatMistakes: (([String]) -> Void)? = nil
 
+    @State private var showingAnswerReview = false
+
     var body: some View {
         VStack(spacing: DesignTokens.Spacing.lg) {
             streakBanner
@@ -24,7 +26,30 @@ struct SessionReportSections: View {
             } else if !report.mistakeIds.isEmpty {
                 mistakesCard
             }
+
+            if !report.answerReview.isEmpty {
+                answerReviewButton
+            }
         }
+        .sheet(isPresented: $showingAnswerReview) {
+            AnswerReviewView(items: report.answerReview)
+        }
+    }
+
+    // MARK: - Answer Review
+
+    private var answerReviewButton: some View {
+        Button {
+            showingAnswerReview = true
+        } label: {
+            HStack(spacing: DesignTokens.Spacing.md) {
+                Image(systemName: "list.bullet.clipboard")
+                    .font(.system(size: DesignTokens.Sizes.iconMedium))
+                Text("answerReview.open".localized)
+                    .font(DesignTokens.Typography.secondarySemibold)
+            }
+        }
+        .buttonStyle(DSButtonStyle())
     }
 
     // MARK: - Streak
