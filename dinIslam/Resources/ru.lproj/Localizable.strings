@@ -414,10 +414,6 @@
 "exam.preset.custom.description" = "Настройте параметры самостоятельно";
 
 // Exam Alerts
-"exam.pause.title" = "Пауза экзамена";
-"exam.pause.message" = "Вы уверены, что хотите поставить экзамен на паузу?";
-"exam.pause.cancel" = "Отмена";
-"exam.pause.confirm" = "Пауза";
 "exam.error.title" = "Не удалось начать экзамен";
 "exam.error.retry" = "Повторить";
 
@@ -434,6 +430,7 @@
 "exam.result.totalQuestions" = "Всего вопросов";
 "exam.result.timeSpent" = "Время выполнения";
 "exam.result.averageTime" = "Среднее время";
+"exam.result.notReached" = "Не дошли";
 "exam.result.timeExpired" = "Время истекло";
 "exam.result.passingScore" = "Проходной балл";
 "exam.result.reviewNote" = "Ошибки и пропущенные вопросы добавлены в повторение ошибок.";

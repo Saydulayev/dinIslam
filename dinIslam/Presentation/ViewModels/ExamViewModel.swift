@@ -58,6 +58,14 @@ class ExamViewModel {
     // Progress tracking
     private var examStartTime: Date?
     private var totalTimeSpent: TimeInterval = 0
+    /// Время на вопросы без пауз и экрана «вернуться к пропущенным»: копится, пока идёт таймер вопроса
+    private var activeTimeTotal: TimeInterval = 0
+    /// Время на текущий вопрос до паузы — после продолжения не теряется
+    private var currentQuestionElapsed: TimeInterval = 0
+    /// Когда таймер текущего вопроса запущен; nil — остановлен
+    private var questionTimerStartedAt: Date?
+    /// Приложение не на экране (звонок, другое приложение): новый вопрос сразу встаёт на паузу
+    private var isAppInactive = false
     private var nextQuestionTask: Task<Void, Never>?
     /// Пропущенные вопросы, к которым ещё предстоит вернуться (после текущего)
     private var returnQueue: [Int] = []
@@ -70,12 +78,12 @@ class ExamViewModel {
         return questions[currentQuestionIndex]
     }
     
-    /// Доля вопросов с ответом, пропуском или истёкшим временем: после последнего полоса заполнена до конца
     /// Доля вопросов с ответом, пропуском или истёкшим временем: после последнего полоса заполнена до конца.
-    /// При возврате к пропущенному его пропуск снимается, поэтому полоса не идёт назад
+    /// При возврате к пропущенному его пропуск снимается, но вопрос считается пройденным — полоса не идёт назад
     var progress: Double {
         guard !questions.isEmpty else { return 0 }
-        return Double(answers.count) / Double(questions.count)
+        let revisited = isReturningToSkipped && currentQuestion.map { answers[$0.id] == nil } == true ? 1 : 0
+        return Double(answers.count + revisited) / Double(questions.count)
     }
     
     /// Пропущенные кнопкой «Пропустить» (не по истечении времени) — к ним можно вернуться
@@ -226,6 +234,8 @@ class ExamViewModel {
             returnQueue = []
             examStartTime = Date()
             totalTimeSpent = 0
+            activeTimeTotal = 0
+            currentQuestionElapsed = 0
             
             // Сбрасываем время для первого вопроса
             timerManager.timeRemaining = 0
@@ -244,14 +254,16 @@ class ExamViewModel {
     }
     
     func selectAnswer(at index: Int) {
+        // Ответ на вопрос даётся один раз: двойное касание не должно заменить его после показа правильного
         guard let currentQuestion = currentQuestion,
-              state == .active(.playing) else { return }
+              state == .active(.playing),
+              answers[currentQuestion.id] == nil else { return }
         
         // Stop timer
         stopQuestionTimer()
         
-        // Calculate time spent on this question
-        let timeSpent = timerManager.questionStartTime?.timeIntervalSinceNow.magnitude ?? 0
+        // Time spent on this question, without pauses
+        let timeSpent = currentQuestionElapsed
         
         // Create answer
         let answer = ExamAnswer(
@@ -306,8 +318,8 @@ class ExamViewModel {
         // Stop timer
         stopQuestionTimer()
         
-        // Calculate time spent
-        let timeSpent = timerManager.questionStartTime?.timeIntervalSinceNow.magnitude ?? 0
+        // Time spent on this question, without pauses
+        let timeSpent = currentQuestionElapsed
         
         // Create skipped answer
         let answer = ExamAnswer(
@@ -379,7 +391,20 @@ class ExamViewModel {
         // Сбрасываем время для нового вопроса
         timerManager.timeRemaining = 0
         stoppedTimeRemaining = 0
+        currentQuestionElapsed = 0
         startQuestionTimer()
+        if isAppInactive {
+            pauseExam()
+        }
+    }
+    
+    /// Приложение ушло с экрана или вернулось. Таймер вопроса останавливается; если ответ уже дан и ждёт
+    /// перехода, пауза наступит на следующем вопросе — иначе его время шло бы в фоне
+    func setAppActive(_ isActive: Bool) {
+        isAppInactive = !isActive
+        if !isActive {
+            pauseExam()
+        }
     }
     
     func pauseExam() {
@@ -458,9 +483,8 @@ class ExamViewModel {
     
     /// Считает результат и сохраняет его: статистику экзаменов и ответы — в общую статистику
     private func completeExam() {
-        if let startTime = examStartTime {
-            totalTimeSpent = Date().timeIntervalSince(startTime)
-        }
+        // Время выполнения — только время на вопросы: паузы и экран «вернуться к пропущенным» не входят
+        totalTimeSpent = examStartTime == nil ? 0 : activeTimeTotal
         
         let result = examUseCase.calculateExamResult(
             questions: questions,
@@ -539,9 +563,17 @@ class ExamViewModel {
         
         stoppedTimeRemaining = timerManager.timeRemaining
         questionDeadline = timerManager.deadline
+        questionTimerStartedAt = Date()
     }
     
     private func stopQuestionTimer() {
+        if let startedAt = questionTimerStartedAt {
+            // Не больше лимита: таймер срабатывает с небольшой задержкой после истечения
+            let elapsed = min(Date().timeIntervalSince(startedAt), configuration.timePerQuestion)
+            currentQuestionElapsed += elapsed
+            activeTimeTotal += elapsed
+            questionTimerStartedAt = nil
+        }
         timerManager.stopTimer()
         stoppedTimeRemaining = timerManager.timeRemaining
         questionDeadline = nil
@@ -552,8 +584,8 @@ class ExamViewModel {
         
         stopQuestionTimer()
         
-        // Calculate time spent
-        let timeSpent = timerManager.questionStartTime?.timeIntervalSinceNow.magnitude ?? 0
+        // Time spent on this question, without pauses
+        let timeSpent = currentQuestionElapsed
         
         // Create time expired answer
         let answer = ExamAnswer(

@@ -408,10 +408,6 @@
 "exam.preset.custom.description" = "Configure parameters yourself";
 
 // Exam Alerts
-"exam.pause.title" = "Pause Exam";
-"exam.pause.message" = "Are you sure you want to pause the exam?";
-"exam.pause.cancel" = "Cancel";
-"exam.pause.confirm" = "Pause";
 "exam.error.title" = "Couldn't start the exam";
 "exam.error.retry" = "Try Again";
 
@@ -428,6 +424,7 @@
 "exam.result.totalQuestions" = "Total questions";
 "exam.result.timeSpent" = "Time spent";
 "exam.result.averageTime" = "Average time";
+"exam.result.notReached" = "Not reached";
 "exam.result.timeExpired" = "Time expired";
 "exam.result.passingScore" = "Passing score";
 "exam.result.reviewNote" = "Mistakes and skipped questions have been added to mistakes review.";

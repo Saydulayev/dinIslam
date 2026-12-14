@@ -126,7 +126,9 @@ class ExamUseCase: ExamUseCaseProtocol {
         
         // Процент рассчитывается от общего количества вопросов
         let percentage = Double(correctAnswers) / Double(questions.count) * 100
-        let averageTimePerQuestion = answeredQuestions > 0 ? totalQuestionTime / Double(answeredQuestions) : 0
+        // Время записано и у пропущенных вопросов — делим на все вопросы со временем
+        let timedQuestions = answeredQuestions + skippedQuestions
+        let averageTimePerQuestion = timedQuestions > 0 ? totalQuestionTime / Double(timedQuestions) : 0
         
         return ExamResult(
             totalQuestions: questions.count,

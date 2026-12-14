@@ -105,6 +105,11 @@ struct ExamResult: Codable, Equatable {
     let configuration: ExamConfiguration
     let completedAt: Date
     
+    /// Вопросы, до которых не дошли (экзамен завершили досрочно): входят в процент как неверные
+    var unansweredQuestions: Int {
+        max(0, totalQuestions - answeredQuestions - skippedQuestions)
+    }
+    
     // Процент правильных ответов от отвеченных вопросов (для аналитики)
     var accuracyPercentage: Double {
         guard answeredQuestions > 0 else { return 0 }
