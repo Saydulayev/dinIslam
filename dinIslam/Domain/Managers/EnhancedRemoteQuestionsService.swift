@@ -200,6 +200,10 @@ class EnhancedRemoteQuestionsService {
     @ObservationIgnored private let signaturePolicy: QuestionsSignaturePolicy
     /// id вопросов, с которыми сверяется новый файл; nil — встроенный банк
     @ObservationIgnored private let referenceQuestionIds: ((AppLanguage) -> Set<String>)?
+    /// Сколько ждать GitHub, если кэша ещё нет (первый запуск). Дольше — встроенные вопросы, а загрузка
+    /// продолжается в фоне и попадёт в кэш. Без предела медленная сеть держала бы экран загрузки до двух минут
+    /// (таймаут 30 с и три повтора), а у экрана загрузки нет кнопки «назад»
+    @ObservationIgnored private let firstLoadTimeout: Duration
     
     /// Разобранные вопросы по языку: файл кэша читается и разбирается один раз за запуск
     @ObservationIgnored private var memoryCache: [AppLanguage: CachedQuestions] = [:]
@@ -234,13 +238,15 @@ class EnhancedRemoteQuestionsService {
         cacheManager: CacheManager = CacheManager(),
         configuration: CacheConfiguration = .default,
         signaturePolicy: QuestionsSignaturePolicy = .default,
-        referenceQuestionIds: ((AppLanguage) -> Set<String>)? = nil
+        referenceQuestionIds: ((AppLanguage) -> Set<String>)? = nil,
+        firstLoadTimeout: Duration = .seconds(6)
     ) {
         self.networkManager = networkManager
         self.cacheManager = cacheManager
         self.configuration = configuration
         self.signaturePolicy = signaturePolicy
         self.referenceQuestionIds = referenceQuestionIds
+        self.firstLoadTimeout = firstLoadTimeout
         
         // Кэш прежнего формата не содержит тем и объяснений, а при неизменном ETag (304) обновился бы не скоро
         AppLanguage.allCases.forEach { cacheManager.invalidateCache(for: "questions_\($0.rawValue)") }
@@ -284,10 +290,32 @@ class EnhancedRemoteQuestionsService {
         }
         
         do {
-            return try await refresh(language)
+            return try await refreshWithinFirstLoadTimeout(language)
         } catch {
             AppLogger.error("Failed to fetch remote questions, using bundled questions", error: error, category: AppLogger.network)
             return loadLocalQuestions(for: language)
+        }
+    }
+    
+    /// Ждёт загрузку не дольше `firstLoadTimeout`; сама загрузка при этом не отменяется и обновит кэш.
+    /// Не группа задач: она перед возвратом дождалась бы загрузки (ожидание `value` отмена не прерывает)
+    private func refreshWithinFirstLoadTimeout(_ language: AppLanguage) async throws -> [Question] {
+        let refreshTask = startRefresh(language)
+        let timeout = firstLoadTimeout
+        let gate = ResumeOnceGate()
+        return try await withCheckedThrowingContinuation { continuation in
+            let timeoutTask = Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                guard !Task.isCancelled, gate.claim() else { return }
+                AppLogger.warning("GitHub is slow, using bundled questions while loading continues", category: AppLogger.network)
+                continuation.resume(throwing: NetworkError.timeout)
+            }
+            Task { @MainActor in
+                let result = await refreshTask.result
+                timeoutTask.cancel()
+                guard gate.claim() else { return }
+                continuation.resume(with: result)
+            }
         }
     }
     
@@ -558,5 +586,16 @@ class EnhancedRemoteQuestionsService {
             AppLogger.error("Failed to load local questions for \(language.rawValue)", error: error, category: AppLogger.data)
             return []
         }
+    }
+}
+
+/// Продолжение возобновляется один раз: первым успевает загрузка или таймаут
+private final class ResumeOnceGate {
+    private var isClaimed = false
+
+    func claim() -> Bool {
+        guard !isClaimed else { return false }
+        isClaimed = true
+        return true
     }
 }

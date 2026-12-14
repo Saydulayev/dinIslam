@@ -177,6 +177,8 @@ class QuizViewModel {
                     sessionSize: QuizUseCase.standardSessionSize
                 )
             }
+            // Запуск отменён (уже начата другая сессия): её состояние не трогаем
+            guard !Task.isCancelled else { return }
 
             // Проверяем, что вопросы действительно получены
             guard !loadedQuestions.isEmpty else {
@@ -206,6 +208,7 @@ class QuizViewModel {
             state = .active(.playing)
             isLoading = false
         } catch {
+            guard !Task.isCancelled else { return }
             AppLogger.error("Failed to start quiz", error: error, category: AppLogger.network)
             errorMessage = error.localizedDescription
             state = .error(.networkError)
@@ -341,15 +344,21 @@ class QuizViewModel {
         feedbackProvider.quizCompleted(success: (quizResult?.percentage ?? 0) > 0)
     }
     
+    /// «Завершить» в верхней панели. Сессия могла уже завершиться сама: автопереход после последнего ответа
+    /// срабатывает и под открытым подтверждением — тогда повторная запись удвоила бы статистику.
+    /// Ответ на все вопросы — это пройденная сессия (серия, ежедневная цель, достижения), а не досрочное завершение
     @MainActor
     func forceFinishQuiz() {
         nextQuestionTask?.cancel()
-        if state == .active(.mistakesReview) {
+        switch state {
+        case .active(.mistakesReview):
             // В повторении сохраняем ответы, которые уже даны
             finishMistakesReview()
-        } else {
+        case .active(.playing):
             // Досрочное завершение: сохраняем ответы, которые уже даны
-            finishQuiz(isComplete: false)
+            finishQuiz(isComplete: questionResults.count == questions.count)
+        default:
+            break
         }
     }
     
@@ -389,6 +398,8 @@ class QuizViewModel {
         do {
             // Get all questions to find the wrong ones
             let allQuestions = try await quizUseCase.loadAllQuestions(language: language)
+            // Запуск отменён (уже начата другая сессия): её состояние не трогаем
+            guard !Task.isCancelled else { return }
             
             // Filter only wrong questions
             let wrongQuestions = statisticsRecorder.getWrongQuestions(from: allQuestions, scope: scope)
@@ -412,6 +423,7 @@ class QuizViewModel {
             startTime = Date()
             state = .active(.mistakesReview)
         } catch {
+            guard !Task.isCancelled else { return }
             AppLogger.error("Failed to start mistakes review", error: error, category: AppLogger.data)
             errorMessage = error.localizedDescription
             state = .idle
