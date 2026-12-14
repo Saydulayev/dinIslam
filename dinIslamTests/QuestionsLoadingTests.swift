@@ -251,6 +251,20 @@ final class QuestionsLoadingTests: XCTestCase {
         XCTAssertEqual(cache.getCachedDataWithMetadata([Question].self, for: EnhancedRemoteQuestionsService.cacheKey(for: .russian))?.etag, "\"v1\"")
     }
 
+    /// Первый запуск на медленной сети: не дольше предела — встроенные вопросы, а загрузка продолжается и попадает в кэш
+    @MainActor
+    func testNoCache_slowNetwork_returnsBundledThenCachesRemote() async throws {
+        StubURLProtocol.respond(status: 200, etag: "\"v1\"", body: Self.remoteJSON(ids: ["slow1"]), delay: 1)
+        let (service, cache) = makeService(firstLoadTimeout: .milliseconds(100))
+
+        let questions = await service.fetchQuestions(for: .russian, manageLoadingState: false)
+
+        XCTAssertEqual(questions.map(\.id), try QuestionsFile.loadBundled(for: .russian).map(\.id))
+        let refreshed = try await XCTUnwrap(service.pendingRefresh(for: .russian)).value
+        XCTAssertEqual(refreshed.map(\.id), ["slow1"])
+        XCTAssertEqual(cache.getCachedDataWithMetadata([Question].self, for: EnhancedRemoteQuestionsService.cacheKey(for: .russian))?.data.map(\.id), ["slow1"])
+    }
+
     // MARK: - Защита от испорченного или подменённого файла
 
     /// Файл без большей части известных вопросов (обрезан при выгрузке или подменён) не принимается
@@ -445,13 +459,15 @@ final class QuestionsLoadingTests: XCTestCase {
         ttl: TimeInterval = 6 * 60 * 60,
         maxResponseSize: Int = 5 * 1024 * 1024,
         signaturePolicy: QuestionsSignaturePolicy = .disabled,
-        referenceIds: Set<String> = []
+        referenceIds: Set<String> = [],
+        firstLoadTimeout: Duration = .seconds(5)
     ) -> (EnhancedRemoteQuestionsService, CacheManager) {
         let (service, cache, _) = makeServiceWithNetwork(
             ttl: ttl,
             maxResponseSize: maxResponseSize,
             signaturePolicy: signaturePolicy,
-            referenceIds: referenceIds
+            referenceIds: referenceIds,
+            firstLoadTimeout: firstLoadTimeout
         )
         return (service, cache)
     }
@@ -461,7 +477,8 @@ final class QuestionsLoadingTests: XCTestCase {
         ttl: TimeInterval,
         maxResponseSize: Int = 5 * 1024 * 1024,
         signaturePolicy: QuestionsSignaturePolicy = .disabled,
-        referenceIds: Set<String> = []
+        referenceIds: Set<String> = [],
+        firstLoadTimeout: Duration = .seconds(5)
     ) -> (EnhancedRemoteQuestionsService, CacheManager, NetworkManager) {
         let sessionConfig = URLSessionConfiguration.ephemeral
         sessionConfig.protocolClasses = [StubURLProtocol.self]
@@ -484,7 +501,8 @@ final class QuestionsLoadingTests: XCTestCase {
             cacheManager: cache,
             configuration: cacheConfig,
             signaturePolicy: signaturePolicy,
-            referenceQuestionIds: { _ in referenceIds }
+            referenceQuestionIds: { _ in referenceIds },
+            firstLoadTimeout: firstLoadTimeout
         )
         return (service, cache, network)
     }
@@ -520,7 +538,7 @@ final class QuestionsLoadingTests: XCTestCase {
 
 private final class StubURLProtocol: URLProtocol {
     private enum Stub {
-        case response(status: Int, etag: String?, body: Data)
+        case response(status: Int, etag: String?, body: Data, delay: TimeInterval = 0)
         case failure(Error)
     }
 
@@ -535,9 +553,9 @@ private final class StubURLProtocol: URLProtocol {
         return _requests
     }
 
-    static func respond(status: Int, etag: String?, body: Data) {
+    static func respond(status: Int, etag: String?, body: Data, delay: TimeInterval = 0) {
         lock.lock(); defer { lock.unlock() }
-        stub = .response(status: status, etag: etag, body: body)
+        stub = .response(status: status, etag: etag, body: body, delay: delay)
     }
 
     static func respond(path: String, status: Int, body: Data) {
@@ -567,13 +585,20 @@ private final class StubURLProtocol: URLProtocol {
         Self.lock.unlock()
 
         switch current {
-        case .response(let status, let etag, let body):
+        case .response(let status, let etag, let body, let delay):
             var headers = ["Content-Type": "application/json"]
             if let etag { headers["ETag"] = etag }
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: body)
-            client?.urlProtocolDidFinishLoading(self)
+            let send = { [self] in
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: body)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            if delay > 0 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: send)
+            } else {
+                send()
+            }
         case .failure(let error):
             client?.urlProtocol(self, didFailWithError: error)
         case nil:

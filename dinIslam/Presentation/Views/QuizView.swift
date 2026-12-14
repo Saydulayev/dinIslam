@@ -203,6 +203,10 @@ struct QuizView: View {
             Text("quiz.finish.confirm.message".localized)
         }
         .onChange(of: voiceOverEnabled) { _, isEnabled in
+            // VoiceOver выключили, пока ждали «Далее»: кнопка скрывается, а ответы недоступны — идём дальше сами
+            if !isEnabled && viewModel.isAnswerSelected && !viewModel.advancesAutomatically {
+                viewModel.nextQuestion()
+            }
             viewModel.advancesAutomatically = !isEnabled
         }
         .onAppear {

@@ -184,6 +184,8 @@ final class StartViewModel {
             self.navigationCoordinator.showQuiz()
             self.navigationPath = self.navigationCoordinator.navigationPath
             await self.quizViewModel.startMistakesReview(language: cachedLanguageCode, scope: scope)
+            // Пока шла загрузка, могли начать другую сессию — та уже управляет экраном
+            guard !Task.isCancelled else { return }
             self.returnToStartIfSessionFailed()
         }
     }
@@ -199,6 +201,9 @@ final class StartViewModel {
             if kind == .standard {
                 do {
                     let completionInfo = try await self.quizUseCase.isBankCompleted(language: cachedLanguageCode)
+                    // Пока банк проверялся, могли начать другую сессию (ежедневную практику, повторение):
+                    // устаревший запуск не открывает второй экран и не заменяет её вопросы
+                    guard !Task.isCancelled else { return }
                     let isReviewMode = self.isReviewMode()
                     
                     if completionInfo.isCompleted && !isReviewMode {
@@ -210,12 +215,14 @@ final class StartViewModel {
                 } catch {
                     // В случае ошибки продолжаем с обычной логикой
                 }
+                guard !Task.isCancelled else { return }
             }
             
             // Обычный запуск викторины
             self.navigationCoordinator.showQuiz()
             self.navigationPath = self.navigationCoordinator.navigationPath
             await self.quizViewModel.startQuiz(language: cachedLanguageCode, kind: kind)
+            guard !Task.isCancelled else { return }
             self.returnToStartIfSessionFailed()
         }
     }
