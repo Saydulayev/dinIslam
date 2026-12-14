@@ -65,8 +65,10 @@ struct NotificationSettingsView: View {
                                       "notification.permission.request").localized)
                                     .font(DesignTokens.Typography.secondarySemibold)
                                     .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 56)
+                                    .padding(.vertical, DesignTokens.Spacing.sm)
+                                    .frame(minHeight: 56)
                                     .background(
                                         LinearGradient(
                                             colors: [

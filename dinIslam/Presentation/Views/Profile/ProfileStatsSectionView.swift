@@ -133,6 +133,9 @@ struct ProfileStatsSectionView: View {
                 radius: 12,
                 y: 6
             )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: "stats.totalQuestions.title".localized))
+            .accessibilityValue(Text(verbatim: questionIds.map { String($0.count) } ?? "—"))
         }
         .padding(DesignTokens.Spacing.xxl)
         .glowBorder(cornerRadius: DesignTokens.CornerRadius.xlarge)

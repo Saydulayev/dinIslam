@@ -66,6 +66,10 @@ struct ProgressCardView: View {
             radius: 12,
             y: 6
         )
+        // VoiceOver читает карточку одной фразой: «Серия дней, 5»
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: label))
+        .accessibilityValue(Text(verbatim: value))
     }
     
     // MARK: - Helper

@@ -108,6 +108,8 @@ struct SectionView: View {
                 .font(DesignTokens.Typography.bodyRegular)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineSpacing(4)
+                // Адрес для связи можно скопировать
+                .textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(DesignTokens.Spacing.xxl)

@@ -36,7 +36,21 @@ enum ReminderMessage: Equatable {
 @Observable
 class NotificationManager {
     var isNotificationEnabled = false
-    var reminderTime = Date()
+    /// Время напоминания хранится как часы и минуты, а не как момент времени:
+    /// после смены часового пояса напоминание приходит в те же 20:00 по местному времени
+    private(set) var reminderHour = 20
+    private(set) var reminderMinute = 0
+    
+    var reminderTime: Date {
+        get {
+            Calendar.current.date(bySettingHour: reminderHour, minute: reminderMinute, second: 0, of: Date()) ?? Date()
+        }
+        set {
+            let time = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+            reminderHour = time.hour ?? 20
+            reminderMinute = time.minute ?? 0
+        }
+    }
     var hasPermission = false
     /// Пользователь отказал: системный запрос больше не появится, включить можно только в Настройках
     var isPermissionDenied = false
@@ -101,7 +115,24 @@ class NotificationManager {
         }
     }
     
-    /// Вызывается и при возврате в приложение: разрешение могли изменить в Настройках
+    /// Возврат в приложение: значок и доставленные напоминания убираются, разрешение перечитывается
+    /// (его могли изменить в Настройках), напоминания планируются заново — например, после смены
+    /// часового пояса или занятия на другом устройстве
+    func appDidBecomeActive() {
+        center.setBadgeCount(0) { _ in }
+        center.removeAllDeliveredNotifications()
+        center.getNotificationSettings { [weak self] settings in
+            guard let self = self else { return }
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                self.hasPermission = settings.authorizationStatus == .authorized
+                self.isPermissionDenied = settings.authorizationStatus == .denied
+                self.scheduleDailyReminder()
+            }
+        }
+    }
+    
+    /// Разрешение могли изменить в Настройках
     func checkNotificationPermission() {
         center.getNotificationSettings { [weak self] settings in
             guard let self = self else { return }
@@ -243,17 +274,16 @@ class NotificationManager {
     // MARK: - Settings Management
     
     private func loadSettings() {
-        isNotificationEnabled = UserDefaults.standard.bool(forKey: "notification_enabled")
+        let defaults = UserDefaults.standard
+        isNotificationEnabled = defaults.bool(forKey: "notification_enabled")
         
-        if let savedTime = UserDefaults.standard.object(forKey: "reminder_time") as? Date {
+        // По умолчанию — 20:00
+        if defaults.object(forKey: "reminder_hour") != nil {
+            reminderHour = min(max(defaults.integer(forKey: "reminder_hour"), 0), 23)
+            reminderMinute = min(max(defaults.integer(forKey: "reminder_minute"), 0), 59)
+        } else if let savedTime = defaults.object(forKey: "reminder_time") as? Date {
+            // Прежние версии хранили момент времени
             reminderTime = savedTime
-        } else {
-            // Default to 8:00 PM
-            let calendar = Calendar.current
-            var components = calendar.dateComponents([.year, .month, .day], from: Date())
-            components.hour = 20
-            components.minute = 0
-            reminderTime = calendar.date(from: components) ?? Date()
         }
         
         // Schedule notifications if enabled and permission is granted
@@ -272,8 +302,11 @@ class NotificationManager {
     }
     
     func saveSettings() {
-        UserDefaults.standard.set(isNotificationEnabled, forKey: "notification_enabled")
-        UserDefaults.standard.set(reminderTime, forKey: "reminder_time")
+        let defaults = UserDefaults.standard
+        defaults.set(isNotificationEnabled, forKey: "notification_enabled")
+        defaults.set(reminderHour, forKey: "reminder_hour")
+        defaults.set(reminderMinute, forKey: "reminder_minute")
+        defaults.removeObject(forKey: "reminder_time")
         
         if isNotificationEnabled {
             scheduleDailyReminder()

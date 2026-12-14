@@ -21,6 +21,8 @@ struct ProfileCardView: View {
     @State private var showingDeleteAllDataConfirmation = false
     @State private var isDeletingAllData = false
     @State private var showingDeleteAllDataError = false
+    /// Поле имени получает фокус сразу: клавиатура открывается без лишнего нажатия
+    @FocusState private var isDisplayNameFocused: Bool
     
     var body: some View {
         VStack(spacing: DesignTokens.Spacing.xxl) {
@@ -107,6 +109,11 @@ struct ProfileCardView: View {
                             .foregroundStyle(DesignTokens.Colors.textPrimary)
                             .textFieldStyle(.plain)
                             .multilineTextAlignment(.center)
+                            .focused($isDisplayNameFocused)
+                            .submitLabel(.done)
+                            .onAppear {
+                                isDisplayNameFocused = true
+                            }
                             .onSubmit {
                                 saveDisplayName()
                             }

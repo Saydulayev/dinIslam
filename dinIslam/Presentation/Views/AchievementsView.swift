@@ -68,6 +68,7 @@ struct AchievementsView: View {
                                 selectedAchievement = nil
                             }
                         }
+                        .accessibilityHidden(true)
                     
                     ExpandedAchievementCard(
                         achievement: achievement,
@@ -76,6 +77,13 @@ struct AchievementsView: View {
                             set: { if !$0 { selectedAchievement = nil } }
                         )
                     )
+                }
+                // VoiceOver не уходит на список под карточкой; жест «скраб» закрывает её
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) {
+                    withAnimation {
+                        selectedAchievement = nil
+                    }
                 }
             }
         }
@@ -362,7 +370,10 @@ struct ExpandedAchievementCard: View {
     }
     
     private func generateShareImage() -> UIImage? {
+        // ImageRenderer не наследует окружение экрана: без явного провайдера карточка
+        // смешивала бы язык приложения с языком системы
         let shareableCard = ShareableAchievementCardView(achievement: achievement)
+            .environment(\.localizationProvider, localizationProvider)
         
         // Используем ImageRenderer для конвертации View в UIImage
         let renderer = ImageRenderer(content: shareableCard)

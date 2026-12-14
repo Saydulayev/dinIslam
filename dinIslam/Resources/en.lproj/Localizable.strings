@@ -320,7 +320,7 @@
 // Terms of Service
 "terms.title" = "Terms of Service";
 "terms.done" = "Done";
-"terms.lastUpdated" = "Last updated: February 3, 2026";
+"terms.lastUpdated" = "Last updated: December 14, 2026";
 "terms.acceptance.title" = "Acceptance of Terms";
 "terms.acceptance.content" = "By using the Tabiin Academy app, you agree to these terms of service. If you do not agree to any of the terms, please do not use the app.";
 "terms.license.title" = "License";
@@ -328,7 +328,7 @@
 "terms.prohibited.title" = "Prohibited Uses";
 "terms.prohibited.content" = "You may not:\n\n• Reverse engineer the app\n• Attempt to hack or compromise security\n• Use for commercial purposes without permission\n• Distribute malicious content";
 "terms.content.title" = "User Content";
-"terms.content.content" = "The app does not collect or process user content. All data is stored locally on your device.";
+"terms.content.content" = "The app does not publish your content or share it with other users. Your data (name, photo, progress, and saved questions) is stored on your device and, if you're signed in to iCloud, in your private iCloud database — see the privacy policy for details.";
 "terms.termination.title" = "Termination";
 "terms.termination.content" = "You may stop using the app at any time by deleting it from your device. We reserve the right to discontinue services in case of violation of these terms.";
 "terms.disclaimer.title" = "Disclaimer";
