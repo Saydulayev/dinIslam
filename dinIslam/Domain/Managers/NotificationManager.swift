@@ -47,6 +47,7 @@ class NotificationManager {
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
     @ObservationIgnored private let localizationProvider: LocalizationProviding
     @ObservationIgnored private var dataChangeTask: Task<Void, Never>?
+    @ObservationIgnored private var syncApplyTask: Task<Void, Never>?
     
     /// На сколько дней вперёд планируются напоминания. Каждый день — отдельный запрос:
     /// так текст учитывает ошибки к повторению на этот день, а сегодняшнее можно пропустить
@@ -69,10 +70,17 @@ class NotificationManager {
                 self?.scheduleDailyReminder()
             }
         }
+        // Занятие на другом устройстве тоже делает сегодняшнее напоминание ненужным
+        syncApplyTask = Task { @MainActor [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: .syncedDataDidApply) {
+                self?.scheduleDailyReminder()
+            }
+        }
     }
     
     deinit {
         dataChangeTask?.cancel()
+        syncApplyTask?.cancel()
     }
     
     // MARK: - Permission Management

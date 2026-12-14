@@ -11,6 +11,9 @@ import Foundation
 
 extension Notification.Name {
     static let syncedDataDidChange = Notification.Name("SyncedDataDidChange")
+    /// Данные из iCloud записаны на устройство: виджет и напоминания пересчитываются
+    /// (синхронизацию это уведомление не запускает)
+    static let syncedDataDidApply = Notification.Name("SyncedDataDidApply")
 }
 
 enum SyncedDataChange {

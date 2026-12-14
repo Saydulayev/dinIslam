@@ -61,10 +61,12 @@ final class ProgressSyncService {
     /// Сливает данные устройства и iCloud, применяет результат на устройстве и сохраняет в iCloud
     func sync() async throws {
         let accountId = try await cloudService.accountId()
+        var localDataWiped = false
         if let knownAccountId = stateStore.state.accountId, knownAccountId != accountId {
             // На устройстве сменили Apple ID: данные прежнего аккаунта остаются в его iCloud
             AppLogger.info("iCloud account changed, replacing local data", category: AppLogger.data)
             wipeLocalData(epochs: SyncSnapshot())
+            localDataWiped = true
         }
 
         for attempt in 1...maxSaveAttempts {
@@ -96,6 +98,9 @@ final class ProgressSyncService {
             let localAvatarHash = local.avatar.value
             apply(merged)
             await applyProfile(merged, localAvatarHash: localAvatarHash)
+            if localDataWiped || merged != local {
+                NotificationCenter.default.post(name: .syncedDataDidApply, object: nil)
+            }
 
             if merged != remoteSnapshot {
                 do {
@@ -152,6 +157,7 @@ final class ProgressSyncService {
         if let accountId {
             stateStore.update { $0.accountId = accountId }
         }
+        NotificationCenter.default.post(name: .syncedDataDidApply, object: nil)
     }
 
     // MARK: - Local Snapshot
@@ -411,7 +417,9 @@ final class ProgressSyncService {
         }
         do {
             guard let data = try await cloudService.fetchAvatarData(),
-                  AvatarImageProcessor.fingerprint(of: data) == snapshot.avatar.value else {
+                  AvatarImageProcessor.fingerprint(of: data) == snapshot.avatar.value,
+                  // Пока фото скачивалось, на устройстве могли выбрать новое: оно новее и не затирается
+                  profileProvider.syncAvatar.value == localAvatarHash else {
                 return
             }
             profileProvider.applySyncedAvatar(snapshot.avatar, data: data)

@@ -35,14 +35,21 @@ class StatsManager {
     ) {
         self.userDefaults = userDefaults
         self.now = now
-        self.stats = Self.load(UserStats.self, from: userDefaults, key: statsKey) ?? UserStats()
+        let loadedStats = Self.load(UserStats.self, from: userDefaults, key: statsKey)
+        self.stats = loadedStats ?? UserStats()
         self.reviewSchedule = Self.load(ReviewSchedule.self, from: userDefaults, key: reviewScheduleKey) ?? ReviewSchedule()
         self.dailyProgress = Self.load(DailyProgress.self, from: userDefaults, key: dailyProgressKey) ?? DailyProgress()
         self.bookmarks = Self.load(QuestionBookmarks.self, from: userDefaults, key: bookmarksKey) ?? QuestionBookmarks()
         
-        // Ошибки, накопленные до появления расписания, доступны для повторения сразу
-        reviewSchedule.sync(with: stats.wrongQuestionIds, now: self.now())
-        saveReviewSchedule()
+        if loadedStats != nil {
+            // Ошибки, накопленные до появления расписания, доступны для повторения сразу
+            reviewSchedule.sync(with: stats.wrongQuestionIds, now: self.now())
+            saveReviewSchedule()
+        } else {
+            // Статистики нет или она не прочиталась: ошибки восстанавливаются из расписания,
+            // а не стираются вместе с ним
+            stats.wrongQuestionIds = Set(reviewSchedule.items.keys)
+        }
     }
     
     private static func load<T: Decodable>(_ type: T.Type, from userDefaults: UserDefaults, key: String) -> T? {

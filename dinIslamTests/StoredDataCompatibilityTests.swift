@@ -227,6 +227,17 @@ final class StoredDataCompatibilityTests: XCTestCase {
         XCTAssertEqual(userDefaults.data(forKey: "UserStats.unreadable"), broken)
     }
 
+    func testStatsManager_unreadableStats_keepMistakesFromReviewSchedule() throws {
+        let schedule = ReviewSchedule(items: ["q1": ReviewItem(stage: 1, dueDate: Date())])
+        userDefaults.set(try JSONEncoder().encode(schedule), forKey: "MistakeReviewSchedule")
+        userDefaults.set(Data("not json".utf8), forKey: "UserStats")
+
+        let manager = StatsManager(userDefaults: userDefaults)
+
+        XCTAssertEqual(Set(manager.reviewSchedule.items.keys), ["q1"], "Расписание ошибок не стирается")
+        XCTAssertEqual(manager.stats.wrongQuestionIds, ["q1"])
+    }
+
     // MARK: - Достижения
 
     func testAchievements_storedState_isAppliedToCurrentDefinitions() throws {

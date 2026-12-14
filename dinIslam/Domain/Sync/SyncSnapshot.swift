@@ -233,7 +233,10 @@ struct BookmarksSection: Codable, Equatable {
 // MARK: - Snapshot
 
 struct SyncSnapshot: Codable, Equatable {
-    /// Версия формата: снимок более новой версии приложение не перезаписывает
+    /// Версия формата: снимок более новой версии приложение не перезаписывает.
+    /// Новое поле можно добавить без смены формата: старые версии перенесут его без изменений
+    /// (см. `UnknownSyncFields`). Формат меняется, только если старая версия, не понимая поле,
+    /// испортила бы данные своими изменениями остальных полей.
     static let currentFormat = 1
 
     var format = SyncSnapshot.currentFormat
@@ -245,15 +248,40 @@ struct SyncSnapshot: Codable, Equatable {
     var achievements = AchievementsSection()
     var questionPool = QuestionPoolSection()
     var bookmarks = BookmarksSection()
+    /// Поля из iCloud, которых эта версия не знает; в JSON записываются на свои места
+    var unknownFields = UnknownSyncFields()
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case format, displayName, avatar, stats, achievementProgress, achievements, questionPool, bookmarks
+    }
+
+    static let knownKeys = Set(CodingKeys.allCases.map(\.stringValue))
+
+    /// Поля групп, которые знает эта версия (проверяются тестом по закодированному снимку)
+    static let knownSectionKeys: [SyncSection: Set<String>] = [
+        .stats: ["epoch", "devices", "lastQuiz", "recentQuizResults", "topicStreaks", "reviewItems", "dailyProgress", "exam"],
+        .achievementProgress: ["epoch", "devices"],
+        .achievements: ["epoch", "unlocked"],
+        .questionPool: ["epoch", "usedIds"],
+        .bookmarks: ["epoch", "bookmarks"]
+    ]
 
     /// Даты кодируются без округления: после пересылки снимок совпадает с исходным,
     /// иначе одни и те же результаты и времена изменений выглядели бы разными
     func encoded() throws -> Data {
-        try JSONEncoder().encode(self)
+        let data = try JSONEncoder().encode(self)
+        guard !unknownFields.isEmpty,
+              var object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return data
+        }
+        unknownFields.insert(into: &object)
+        return try JSONSerialization.data(withJSONObject: object)
     }
 
     static func decoded(from data: Data) throws -> SyncSnapshot {
-        try JSONDecoder().decode(SyncSnapshot.self, from: data)
+        var snapshot = try JSONDecoder().decode(SyncSnapshot.self, from: data)
+        snapshot.unknownFields = UnknownSyncFields(json: data)
+        return snapshot
     }
 
     func epoch(of section: SyncSection) -> SyncEpoch {
@@ -267,9 +295,83 @@ struct SyncSnapshot: Codable, Equatable {
     }
 }
 
+// MARK: - Unknown Fields
+
+/// Поля снимка, которых эта версия не знает: их добавила более новая версия приложения.
+/// Они переносятся из iCloud без изменений, иначе устройство со старой версией стирало бы
+/// чужие данные при каждом сохранении.
+struct UnknownSyncFields: Equatable {
+    /// Ключ → JSON значения с отсортированными ключами: одинаковые значения дают одинаковые байты
+    var topLevel: [String: Data] = [:]
+    var sections: [SyncSection: [String: Data]] = [:]
+
+    var isEmpty: Bool {
+        topLevel.isEmpty && sections.values.allSatisfy(\.isEmpty)
+    }
+
+    /// Поля сброшенной на этом устройстве группы относятся к старому поколению и не переносятся
+    func keepingSections(where isKept: (SyncSection) -> Bool) -> UnknownSyncFields {
+        var result = self
+        result.sections = sections.filter { isKept($0.key) }
+        return result
+    }
+
+    func insert(into object: inout [String: Any]) {
+        for (key, value) in topLevel where object[key] == nil {
+            object[key] = try? JSONSerialization.jsonObject(with: value, options: .fragmentsAllowed)
+        }
+        for (section, fields) in sections {
+            guard var sectionObject = object[section.rawValue] as? [String: Any] else { continue }
+            for (key, value) in fields where sectionObject[key] == nil {
+                sectionObject[key] = try? JSONSerialization.jsonObject(with: value, options: .fragmentsAllowed)
+            }
+            object[section.rawValue] = sectionObject
+        }
+    }
+}
+
+extension UnknownSyncFields {
+    init(json data: Data) {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        topLevel = Self.unknown(in: object, known: SyncSnapshot.knownKeys)
+        for section in SyncSection.allCases {
+            guard let known = SyncSnapshot.knownSectionKeys[section],
+                  let sectionObject = object[section.rawValue] as? [String: Any] else { continue }
+            let fields = Self.unknown(in: sectionObject, known: known)
+            if !fields.isEmpty {
+                sections[section] = fields
+            }
+        }
+    }
+
+    private static func unknown(in object: [String: Any], known: Set<String>) -> [String: Data] {
+        object.reduce(into: [:]) { result, entry in
+            guard !known.contains(entry.key),
+                  let data = try? JSONSerialization.data(withJSONObject: entry.value, options: [.fragmentsAllowed, .sortedKeys]) else {
+                return
+            }
+            result[entry.key] = data
+        }
+    }
+}
+
 // MARK: - Decoding
 // Снимок пишут разные версии приложения: отсутствующее поле получает значение по умолчанию
 // (см. StoredDataDecoding.swift), а не делает нечитаемым весь снимок.
+
+/// Испорченная запись в iCloud с огромными числами переполнила бы сложение вкладов
+/// и роняла бы приложение при каждой синхронизации: счётчики ограничиваются при чтении
+enum SyncLimits {
+    static let maxCounter = 100_000_000
+    static let maxTimeSpent: Double = 10_000_000_000
+}
+
+extension KeyedDecodingContainer {
+    func decodeCounter(_ key: Key) -> Int {
+        let value: Int = decode(key, default: 0)
+        return Swift.min(Swift.max(value, 0), SyncLimits.maxCounter)
+    }
+}
 
 extension SyncEpoch {
     init(from decoder: Decoder) throws {
@@ -282,34 +384,43 @@ extension SyncEpoch {
 extension AnswerCounter {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        correct = container.decode(.correct, default: 0)
-        total = container.decode(.total, default: 0)
+        correct = container.decodeCounter(.correct)
+        total = container.decodeCounter(.total)
     }
 }
 
 extension StatsCounters {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        correctAnswers = container.decode(.correctAnswers, default: 0)
-        incorrectAnswers = container.decode(.incorrectAnswers, default: 0)
-        correctedMistakes = container.decode(.correctedMistakes, default: 0)
+        correctAnswers = container.decodeCounter(.correctAnswers)
+        incorrectAnswers = container.decodeCounter(.incorrectAnswers)
+        correctedMistakes = container.decodeCounter(.correctedMistakes)
         topics = container.decode(.topics, default: [:])
         difficulties = container.decode(.difficulties, default: [:])
-        examsCompleted = container.decode(.examsCompleted, default: 0)
-        examsPassed = container.decode(.examsPassed, default: 0)
-        examsFailed = container.decode(.examsFailed, default: 0)
-        examQuestionsAnswered = container.decode(.examQuestionsAnswered, default: 0)
-        examCorrectAnswers = container.decode(.examCorrectAnswers, default: 0)
-        examTimeSpent = container.decode(.examTimeSpent, default: 0)
+        examsCompleted = container.decodeCounter(.examsCompleted)
+        examsPassed = container.decodeCounter(.examsPassed)
+        examsFailed = container.decodeCounter(.examsFailed)
+        examQuestionsAnswered = container.decodeCounter(.examQuestionsAnswered)
+        examCorrectAnswers = container.decodeCounter(.examCorrectAnswers)
+        let timeSpent: Double = container.decode(.examTimeSpent, default: 0)
+        examTimeSpent = Swift.min(Swift.max(timeSpent, 0), SyncLimits.maxTimeSpent)
     }
 }
 
 extension AchievementCounters {
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        questionsStudied = container.decode(.questionsStudied, default: 0)
-        quizzesCompleted = container.decode(.quizzesCompleted, default: 0)
-        perfectScores = container.decode(.perfectScores, default: 0)
+        questionsStudied = container.decodeCounter(.questionsStudied)
+        quizzesCompleted = container.decodeCounter(.quizzesCompleted)
+        perfectScores = container.decodeCounter(.perfectScores)
+    }
+}
+
+extension DeviceContribution {
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        seq = container.decodeCounter(.seq)
+        counters = container.decode(.counters, default: Counters.zero)
     }
 }
 
