@@ -24,6 +24,11 @@ struct LocalSyncState: Codable, Equatable {
     var otherAchievementDevices: [String: DeviceContribution<AchievementCounters>] = [:]
     /// Ошибки в iCloud после последней успешной отправки (база для трёхстороннего слияния)
     var reviewBase: [String: ReviewItem] = [:]
+    /// Свой вклад в iCloud после последней успешной синхронизации. Нужен, когда идентификатор
+    /// устройства оказался занят другой копией (восстановление из резервной копии, перенос на новый
+    /// телефон): прогресс с этого момента переносится под новый идентификатор без двойного счёта
+    var committedStats: DeviceContribution<StatsCounters>?
+    var committedAchievements: DeviceContribution<AchievementCounters>?
 
     init(deviceId: String = UUID().uuidString) {
         self.deviceId = deviceId
@@ -47,10 +52,12 @@ struct LocalSyncState: Codable, Equatable {
             statsEpoch = epoch
             otherStatsDevices = [:]
             reviewBase = [:]
+            committedStats = nil
         case .achievementProgress:
             guard achievementProgressEpoch != epoch else { return }
             achievementProgressEpoch = epoch
             otherAchievementDevices = [:]
+            committedAchievements = nil
         case .achievements:
             achievementsEpoch = epoch
         case .questionPool:
@@ -75,6 +82,8 @@ extension LocalSyncState {
         otherStatsDevices = container.decode(.otherStatsDevices, default: [:])
         otherAchievementDevices = container.decode(.otherAchievementDevices, default: [:])
         reviewBase = container.decode(.reviewBase, default: [:])
+        committedStats = container.decodeOptional(.committedStats)
+        committedAchievements = container.decodeOptional(.committedAchievements)
     }
 }
 

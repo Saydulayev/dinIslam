@@ -81,6 +81,10 @@ final class ProgressSyncService {
                 }
             }
 
+            if let remoteSnapshot {
+                detachIfDeviceIdReused(remote: remoteSnapshot)
+            }
+
             let local = makeLocalSnapshot(remote: remoteSnapshot)
             let merged = SyncMerger.merge(
                 local: local,
@@ -109,6 +113,8 @@ final class ProgressSyncService {
             stateStore.update { state in
                 state.accountId = accountId
                 state.reviewBase = merged.stats.reviewItems
+                state.committedStats = merged.stats.devices[state.deviceId]
+                state.committedAchievements = merged.achievementProgress.devices[state.deviceId]
             }
             return
         }
@@ -185,11 +191,7 @@ final class ProgressSyncService {
             )
         )
 
-        let ownAchievementCounters = AchievementCounters(
-            questionsStudied: stats.totalQuestionsStudied,
-            quizzesCompleted: stats.totalQuizzesCompleted,
-            perfectScores: stats.perfectScores
-        ) - state.otherAchievementDevices.total()
+        let ownAchievementCounters = Self.achievementCounters(stats: stats) - state.otherAchievementDevices.total()
         snapshot.achievementProgress = AchievementProgressSection(
             epoch: state.achievementProgressEpoch,
             devices: state.otherAchievementDevices.merging(
@@ -219,6 +221,70 @@ final class ProgressSyncService {
             return remote
         }
         return DeviceContribution(seq: max(seq, remote?.seq ?? 0) + 1, counters: counters)
+    }
+
+    static func achievementCounters(stats: UserStats) -> AchievementCounters {
+        AchievementCounters(
+            questionsStudied: stats.totalQuestionsStudied,
+            quizzesCompleted: stats.totalQuizzesCompleted,
+            perfectScores: stats.perfectScores
+        )
+    }
+
+    // MARK: - Device Identity
+
+    /// Восстановление из резервной копии или перенос данных на новый телефон копирует идентификатор
+    /// устройства. Если в iCloud под ним уже лежит вклад, отправленный другой копией после нашей
+    /// последней синхронизации, устройство берёт новый идентификатор: вклад под старым остаётся
+    /// вкладом «другого устройства», а свой новый вклад — только прогресс после последней синхронизации.
+    /// Без этого копии по очереди затирали бы ответы друг друга.
+    private func detachIfDeviceIdReused(remote: SyncSnapshot) {
+        let state = stateStore.state
+        let deviceId = state.deviceId
+        let stats = statsManager.stats
+        let ownStats = Self.statsCounters(stats: stats, exam: examStatisticsManager.statistics)
+            - state.otherStatsDevices.total()
+        let ownAchievements = Self.achievementCounters(stats: stats) - state.otherAchievementDevices.total()
+        let statsSameEpoch = remote.stats.epoch == state.statsEpoch
+        let achievementsSameEpoch = remote.achievementProgress.epoch == state.achievementProgressEpoch
+
+        let statsReused = statsSameEpoch
+            && Self.isWrittenByAnotherCopy(remote.stats.devices[deviceId], own: ownStats, seq: state.seq)
+        let achievementsReused = achievementsSameEpoch
+            && Self.isWrittenByAnotherCopy(remote.achievementProgress.devices[deviceId], own: ownAchievements, seq: state.seq)
+        guard statsReused || achievementsReused else { return }
+
+        AppLogger.info("Device id is used by another copy of this device, switching to a new id", category: AppLogger.data)
+        stateStore.update { state in
+            // Вклад под старым идентификатором учитывается как чужой; база — то, что было отправлено
+            // при последней синхронизации, поэтому свой вклад = прогресс после неё
+            if statsSameEpoch, let reused = remote.stats.devices[deviceId] {
+                state.otherStatsDevices[deviceId] = DeviceContribution(
+                    seq: reused.seq,
+                    counters: state.committedStats?.counters ?? ownStats
+                )
+            }
+            if achievementsSameEpoch, let reused = remote.achievementProgress.devices[deviceId] {
+                state.otherAchievementDevices[deviceId] = DeviceContribution(
+                    seq: reused.seq,
+                    counters: state.committedAchievements?.counters ?? ownAchievements
+                )
+            }
+            state.deviceId = UUID().uuidString
+            state.committedStats = nil
+            state.committedAchievements = nil
+        }
+    }
+
+    /// Свои отправки никогда не превышают `seq` устройства (он растёт до сохранения),
+    /// поэтому больший номер под своим идентификатором — запись другой копии
+    static func isWrittenByAnotherCopy<Counters: SyncCounters>(
+        _ remote: DeviceContribution<Counters>?,
+        own: Counters,
+        seq: Int
+    ) -> Bool {
+        guard let remote else { return false }
+        return remote.seq > seq && remote.counters != own
     }
 
     static func statsCounters(stats: UserStats, exam: ExamStatistics) -> StatsCounters {
@@ -365,10 +431,11 @@ final class ProgressSyncService {
         return .upload(fileURL)
     }
 
-    /// Очищает данные устройства и состояние синхронизации; идентификатор устройства сохраняется
+    /// Очищает данные устройства и состояние синхронизации. Идентификатор устройства новый:
+    /// при возврате к прежнему аккаунту iCloud его старый вклад там остаётся вкладом другого
+    /// устройства и не затирается пустым
     private func wipeLocalData(epochs snapshot: SyncSnapshot) {
-        let deviceId = stateStore.state.deviceId
-        stateStore.update { $0 = LocalSyncState(deviceId: deviceId) }
+        stateStore.update { $0 = LocalSyncState() }
         var empty = SyncSnapshot()
         empty.stats.epoch = snapshot.stats.epoch
         empty.achievementProgress.epoch = snapshot.achievementProgress.epoch

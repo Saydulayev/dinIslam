@@ -166,6 +166,17 @@ final class ProgressSyncTests: XCTestCase {
         return device
     }
 
+    /// Копия устройства со всеми данными и идентификатором — как после восстановления
+    /// из резервной копии или переноса на новый телефон
+    private func makeCopy(of device: TestDevice) -> TestDevice {
+        let suiteName = "ProgressSyncTests.\(UUID().uuidString)"
+        let domain = device.defaults.persistentDomain(forName: device.suiteName) ?? [:]
+        UserDefaults(suiteName: suiteName)!.setPersistentDomain(domain, forName: suiteName)
+        let copy = TestDevice(cloud: cloud, suiteName: suiteName)
+        devices.append(copy)
+        return copy
+    }
+
     func testAnswersFromTwoDevices_addUp_andRepeatedSyncChangesNothing() async throws {
         let iPhone = makeDevice()
         let iPad = makeDevice()
@@ -386,6 +397,79 @@ final class ProgressSyncTests: XCTestCase {
         XCTAssertEqual(iPhone.stats.stats.correctAnswers, 0)
         XCTAssertEqual(cloud.snapshot?.stats.devices.values.first?.counters.correctAnswers ?? 0, 0)
     }
+
+    func testReturningToPreviousAccount_keepsItsDataInICloud() async throws {
+        let iPhone = makeDevice()
+        iPhone.answer([("1", true), ("2", true)])
+        try await iPhone.sync()
+
+        cloud.switchAccount(to: "account-2")
+        try await iPhone.sync()
+        iPhone.answer([("3", true)])
+        try await iPhone.sync()
+
+        cloud.switchAccount(to: "account-1")
+        try await iPhone.sync()
+
+        XCTAssertEqual(iPhone.stats.stats.correctAnswers, 2, "Ответы прежнего аккаунта вернулись, а не затёрты пустым вкладом")
+        let total: StatsCounters = cloud.snapshot?.stats.devices.total() ?? .zero
+        XCTAssertEqual(total.correctAnswers, 2)
+    }
+
+    func testRestoredCopy_andOriginal_doNotOverwriteEachOther() async throws {
+        let oldPhone = makeDevice()
+        oldPhone.answer([("1", true)])
+        try await oldPhone.sync()
+
+        // Новый телефон восстановлен из резервной копии старого: тот же идентификатор устройства
+        let newPhone = makeCopy(of: oldPhone)
+        oldPhone.answer([("2", true), ("3", true)])
+        try await oldPhone.sync()
+        newPhone.answer([("4", true), ("5", true), ("6", true)])
+        try await newPhone.sync()
+        try await oldPhone.sync()
+
+        for device in [oldPhone, newPhone] {
+            XCTAssertEqual(device.stats.stats.correctAnswers, 6)
+            XCTAssertEqual(device.stats.stats.totalQuizzesCompleted, 3)
+        }
+
+        let saves = cloud.saveCount
+        try await newPhone.sync()
+        try await oldPhone.sync()
+        XCTAssertEqual(newPhone.stats.stats.correctAnswers, 6)
+        XCTAssertEqual(cloud.saveCount, saves, "После разделения идентификаторов копии больше не перезаписывают друг друга")
+    }
+
+    func testCopyThatSyncsFirst_isDetectedByTheOriginal() async throws {
+        let oldPhone = makeDevice()
+        oldPhone.answer([("1", true)])
+        try await oldPhone.sync()
+
+        let newPhone = makeCopy(of: oldPhone)
+        newPhone.answer([("2", true)])
+        try await newPhone.sync()
+        oldPhone.answer([("3", true), ("4", true)])
+        try await oldPhone.sync()
+        try await newPhone.sync()
+
+        XCTAssertEqual(oldPhone.stats.stats.correctAnswers, 4)
+        XCTAssertEqual(newPhone.stats.stats.correctAnswers, 4)
+    }
+
+    func testWrittenByAnotherCopy_onlyForHigherSeqWithOtherCounters() {
+        let own = AchievementCounters(questionsStudied: 5)
+        XCTAssertFalse(ProgressSyncService.isWrittenByAnotherCopy(nil, own: own, seq: 3))
+        XCTAssertFalse(ProgressSyncService.isWrittenByAnotherCopy(
+            DeviceContribution(seq: 3, counters: AchievementCounters(questionsStudied: 9)), own: own, seq: 3
+        ))
+        XCTAssertFalse(ProgressSyncService.isWrittenByAnotherCopy(
+            DeviceContribution(seq: 4, counters: own), own: own, seq: 3
+        ), "Свой вклад, ответ на сохранение которого потерялся")
+        XCTAssertTrue(ProgressSyncService.isWrittenByAnotherCopy(
+            DeviceContribution(seq: 4, counters: AchievementCounters(questionsStudied: 9)), own: own, seq: 3
+        ))
+    }
 }
 
 // MARK: - Test Doubles
@@ -501,12 +585,16 @@ private final class FakeCloud: ProfileCloudStoring {
     private(set) var saveCount = 0
     private var changeTag = 0
     private var account = "account-1"
+    private var otherAccounts: [String: (snapshot: SyncSnapshot?, avatarData: Data?)] = [:]
     var beforeNextSave: (() async throws -> Void)?
 
-    func switchAccount() {
-        account = "account-2"
-        snapshot = nil
-        avatarData = nil
+    /// Данные каждого аккаунта остаются в его iCloud
+    func switchAccount(to newAccount: String = "account-2") {
+        otherAccounts[account] = (snapshot, avatarData)
+        account = newAccount
+        let stored = otherAccounts.removeValue(forKey: newAccount)
+        snapshot = stored?.snapshot
+        avatarData = stored?.avatarData
         changeTag += 1
     }
 
