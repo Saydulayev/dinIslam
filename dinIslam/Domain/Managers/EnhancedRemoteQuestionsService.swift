@@ -542,8 +542,8 @@ class EnhancedRemoteQuestionsService {
     /// С ключом в QuestionsSignaturePolicy файл принимается только с верной подписью (файл .sig рядом).
     /// Если файл и подпись на GitHub ненадолго расходятся (кэш CDN), файл не принимается — повтор при следующем запуске
     private func verifySignature(of data: Data, fileURL: String) async throws {
-        guard case .required(let publicKey) = signaturePolicy else { return }
-        guard let publicKey else {
+        guard case .required(let configuredKey) = signaturePolicy else { return }
+        guard let publicKey = configuredKey else {
             AppLogger.error("Questions signing key is invalid: remote questions are not accepted", category: AppLogger.network)
             throw RemoteBankRejection.invalidSignature
         }

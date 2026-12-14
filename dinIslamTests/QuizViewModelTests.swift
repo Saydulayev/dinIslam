@@ -9,6 +9,7 @@
 import XCTest
 @testable import dinIslam
 
+@MainActor
 final class QuizViewModelTests: XCTestCase {
 
     private var recorder: QuizSpyStatisticsRecorder!
@@ -31,7 +32,6 @@ final class QuizViewModelTests: XCTestCase {
     }
 
     /// «Завершить» после ответа на последний вопрос — это пройденная викторина: серия и ежедневная цель засчитываются
-    @MainActor
     func testForceFinish_afterAllAnswered_countsAsComplete() async {
         await sut.startQuiz(language: "ru", kind: .daily)
         answerAll()
@@ -46,7 +46,6 @@ final class QuizViewModelTests: XCTestCase {
     }
 
     /// Сессия уже завершилась сама (автопереход сработал под открытым подтверждением) — повторной записи нет
-    @MainActor
     func testForceFinish_afterQuizFinished_doesNotRecordTwice() async {
         await sut.startQuiz(language: "ru", kind: .standard)
         answerAll()
@@ -60,7 +59,6 @@ final class QuizViewModelTests: XCTestCase {
     }
 
     /// Досрочное завершение по-прежнему учитывает только отвеченные вопросы и не засчитывает серию
-    @MainActor
     func testForceFinish_midQuiz_recordsAnsweredOnly() async {
         await sut.startQuiz(language: "ru", kind: .daily)
         sut.selectAnswer(at: 0)
@@ -75,7 +73,6 @@ final class QuizViewModelTests: XCTestCase {
     }
 
     /// Во время загрузки «Завершить» ничего не записывает
-    @MainActor
     func testForceFinish_whileIdle_doesNothing() {
         sut.forceFinishQuiz()
 
@@ -84,7 +81,6 @@ final class QuizViewModelTests: XCTestCase {
     }
 
     /// Разбор ответов: вопросы в порядке сессии, выбранный и правильный ответ — тексты
-    @MainActor
     func testReport_containsAnswerReview_inSessionOrder() async {
         await sut.startQuiz(language: "ru", kind: .standard)
         sut.selectAnswer(at: 0)
@@ -100,7 +96,6 @@ final class QuizViewModelTests: XCTestCase {
     }
 
     /// При досрочном завершении в разборе только отвеченные вопросы
-    @MainActor
     func testReport_afterFinishingEarly_reviewsAnsweredQuestionsOnly() async {
         await sut.startQuiz(language: "ru", kind: .standard)
         sut.selectAnswer(at: 1)
@@ -110,7 +105,6 @@ final class QuizViewModelTests: XCTestCase {
         XCTAssertEqual(sut.lastSessionReport?.answerReview.map(\.id), ["q1"])
     }
 
-    @MainActor
     private func answerAll() {
         while true {
             sut.selectAnswer(at: 0)
